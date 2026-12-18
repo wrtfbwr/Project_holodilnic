@@ -294,3 +294,177 @@ BEGIN
     RETURN NEW;
 END;
 $$;
+
+CREATE FUNCTION food.register_entry(kind entry_type, items jsonb, received_time timestamptz DEFAULT now())
+RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+SET timezone = 'Europe/Moscow'
+AS $$
+DECLARE
+    new_entry_id integer;
+    item record;
+BEGIN
+    IF kind IS NULL OR jsonb_typeof(items) IS DISTINCT FROM 'array' OR items = '[]'
+       OR received_time IS NULL OR received_time > clock_timestamp() OR NOT isfinite(received_time) THEN
+        RAISE EXCEPTION 'Проверьте поступление' USING ERRCODE = 'FS422';
+    END IF;
+
+    INSERT INTO public.stock_entries (user_id, entry_type, received_at)
+    VALUES (food.actor(), kind, received_time)
+    RETURNING id INTO new_entry_id;
+
+    FOR item IN
+        SELECT * FROM jsonb_to_recordset(items) AS data (
+            product_id integer, qty numeric, total_cost numeric, expires_on date, comment text
+        )
+        ORDER BY product_id
+    LOOP
+        PERFORM 1 FROM public.products
+        WHERE id = item.product_id AND is_active
+        FOR SHARE;
+
+        IF NOT FOUND OR item.total_cost <> round(item.total_cost, 2) THEN
+            RAISE EXCEPTION 'Проверьте продукт и стоимость' USING ERRCODE = 'FS422';
+        END IF;
+        PERFORM food.check_qty(item.product_id, item.qty);
+
+        INSERT INTO public.product_batches (
+            entry_id, product_id, initial_qty, total_cost, expires_on, comment
+        )
+        VALUES (
+            new_entry_id, item.product_id, item.qty,
+            CASE WHEN kind = 'gift' THEN coalesce(item.total_cost, 0) ELSE item.total_cost END,
+            item.expires_on, nullif(btrim(item.comment), '')
+        );
+    END LOOP;
+    RETURN new_entry_id;
+END;
+$$;
+
+CREATE FUNCTION food.edit_batch(
+    target_batch_id integer, new_product_id integer, new_quantity numeric,
+    new_price numeric, new_expiry date, new_comment text
+) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+    batch public.product_batches%ROWTYPE;
+    used_quantity numeric;
+BEGIN
+    SELECT stored_batch.* INTO batch
+    FROM public.product_batches AS stored_batch
+    JOIN public.stock_entries AS entry ON entry.id = stored_batch.entry_id
+    WHERE stored_batch.id = target_batch_id AND entry.user_id = food.actor()
+      AND stored_batch.removed_at IS NULL
+    FOR UPDATE OF stored_batch;
+
+    IF NOT FOUND THEN
+        RAISE insufficient_privilege;
+    END IF;
+
+    used_quantity := batch.initial_qty - batch.remaining_qty;
+    PERFORM food.check_qty(new_product_id, new_quantity);
+
+    IF new_quantity < used_quantity OR new_price <> round(new_price, 2)
+       OR (new_product_id <> batch.product_id AND (
+           EXISTS (SELECT 1 FROM public.batch_usage WHERE batch_id = target_batch_id)
+           OR NOT EXISTS (SELECT 1 FROM public.products WHERE id = new_product_id AND is_active)
+       )) THEN
+        RAISE EXCEPTION 'Невозможно исправить партию' USING ERRCODE = 'FS409';
+    END IF;
+
+    UPDATE public.product_batches
+    SET product_id = new_product_id,
+        initial_qty = new_quantity,
+        remaining_qty = new_quantity - used_quantity,
+        total_cost = new_price,
+        expires_on = new_expiry,
+        comment = new_comment
+    WHERE id = target_batch_id;
+END;
+$$;
+
+CREATE FUNCTION food.remove_entry(target_entry_id integer, target_batch_id integer DEFAULT NULL)
+RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+BEGIN
+    PERFORM 1 FROM public.stock_entries
+    WHERE id = target_entry_id AND user_id = food.actor() AND removed_at IS NULL
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE insufficient_privilege;
+    END IF;
+
+    PERFORM 1 FROM public.product_batches
+    WHERE entry_id = target_entry_id AND removed_at IS NULL
+      AND (target_batch_id IS NULL OR id = target_batch_id)
+    ORDER BY id
+    FOR UPDATE;
+
+    IF NOT FOUND OR EXISTS (
+        SELECT 1 FROM public.product_batches
+        WHERE entry_id = target_entry_id AND removed_at IS NULL
+          AND (target_batch_id IS NULL OR id = target_batch_id)
+          AND initial_qty <> remaining_qty
+    ) THEN
+        RAISE EXCEPTION 'Партия недоступна или использована' USING ERRCODE = 'FS409';
+    END IF;
+
+    UPDATE public.product_batches
+    SET removed_at = now()
+    WHERE entry_id = target_entry_id AND removed_at IS NULL
+      AND (target_batch_id IS NULL OR id = target_batch_id);
+
+    IF NOT EXISTS (
+        SELECT 1 FROM public.product_batches
+        WHERE entry_id = target_entry_id AND removed_at IS NULL
+    ) THEN
+        UPDATE public.stock_entries SET removed_at = now() WHERE id = target_entry_id;
+    END IF;
+END;
+$$;
+
+CREATE FUNCTION food.allocate_batches(target_product_id integer, needed_quantity numeric)
+RETURNS TABLE (
+    batch_id integer, qty numeric, expected_remaining numeric, expires_on date, cost numeric
+)
+LANGUAGE plpgsql STABLE
+SET search_path = pg_catalog, public, pg_temp
+SET timezone = 'Europe/Moscow'
+AS $$
+DECLARE
+    batch record;
+    missing_quantity numeric := needed_quantity;
+BEGIN
+    PERFORM food.check_qty(target_product_id, needed_quantity);
+
+    FOR batch IN
+        SELECT stored_batch.*
+        FROM public.product_batches AS stored_batch
+        WHERE stored_batch.product_id = target_product_id AND stored_batch.remaining_qty > 0
+          AND stored_batch.removed_at IS NULL
+          AND (stored_batch.expires_on >= current_date OR stored_batch.expires_on IS NULL)
+        ORDER BY stored_batch.expires_on, stored_batch.id
+    LOOP
+        batch_id := batch.id;
+        qty := least(missing_quantity, batch.remaining_qty);
+        expected_remaining := batch.remaining_qty;
+        expires_on := batch.expires_on;
+        cost := qty * batch.total_cost / batch.initial_qty;
+        RETURN NEXT;
+
+        missing_quantity := missing_quantity - qty;
+        EXIT WHEN missing_quantity = 0;
+    END LOOP;
+
+    IF missing_quantity > 0 THEN
+        RAISE EXCEPTION 'Продукт %: не хватает %', target_product_id, missing_quantity
+            USING ERRCODE = 'FS409';
+    END IF;
+END;
+$$;
