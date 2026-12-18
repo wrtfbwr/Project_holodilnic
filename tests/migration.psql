@@ -1,0 +1,26 @@
+\set ON_ERROR_STOP on
+BEGIN;
+SET LOCAL search_path = public, pg_catalog;
+\ir ../db/schema.sql
+
+INSERT INTO users (login, password_hash, display_name)
+VALUES ('migration_test', '!', 'Тест');
+INSERT INTO categories (name) VALUES ('Тест');
+INSERT INTO products (name, category_id, unit) VALUES ('Молоко', 1, 'мл');
+INSERT INTO stock_entries (user_id, received_at) VALUES (1, now());
+INSERT INTO product_batches (entry_id, product_id, initial_qty, remaining_qty, total_cost)
+VALUES (1, 1, 1000, 1000, 120);
+
+\ir ../db/batch_comment.sql
+
+DO $$
+BEGIN
+    ASSERT (SELECT initial_qty = 1000 AND remaining_qty = 1000
+                   AND total_cost = 120 AND comment IS NULL
+            FROM product_batches WHERE id = 1);
+    UPDATE product_batches SET comment = 'Открытая упаковка' WHERE id = 1;
+    ASSERT (SELECT comment FROM product_batches WHERE id = 1) = 'Открытая упаковка';
+END;
+$$;
+ROLLBACK;
+\echo MIGRATION PASS

@@ -51,7 +51,6 @@ CREATE TABLE product_batches (
     remaining_qty numeric(14, 3) NOT NULL CHECK (remaining_qty BETWEEN 0 AND initial_qty),
     total_cost numeric(14, 2) CHECK (total_cost >= 0 AND total_cost <> 'NaN'::numeric),
     expires_on date,
-    comment text CHECK (char_length(comment) <= 300),
     removed_at timestamptz
 );
 
