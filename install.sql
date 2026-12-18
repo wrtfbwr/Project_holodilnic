@@ -3,5 +3,7 @@ BEGIN;
 SET LOCAL search_path = public, pg_catalog;
 \ir db/schema.sql
 \ir db/batch_comment.sql
+\ir db/functions.sql
+\ir db/indexes.sql
 \ir db/seed.sql
 COMMIT;
