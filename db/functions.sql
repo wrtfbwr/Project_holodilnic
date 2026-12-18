@@ -446,10 +446,11 @@ BEGIN
     FOR batch IN
         SELECT stored_batch.*
         FROM public.product_batches AS stored_batch
+        JOIN public.stock_entries AS entry ON entry.id = stored_batch.entry_id
         WHERE stored_batch.product_id = target_product_id AND stored_batch.remaining_qty > 0
           AND stored_batch.removed_at IS NULL
           AND (stored_batch.expires_on >= current_date OR stored_batch.expires_on IS NULL)
-        ORDER BY stored_batch.expires_on, stored_batch.id
+        ORDER BY stored_batch.expires_on, entry.received_at, stored_batch.id
     LOOP
         batch_id := batch.id;
         qty := least(missing_quantity, batch.remaining_qty);
