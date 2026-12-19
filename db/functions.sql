@@ -469,3 +469,111 @@ BEGIN
     END IF;
 END;
 $$;
+
+CREATE FUNCTION food.recipe_needs(target_recipe_id integer, portions integer)
+RETURNS TABLE (product_id integer, qty numeric)
+LANGUAGE plpgsql STABLE
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+    ingredient record;
+BEGIN
+    IF portions IS NULL OR portions < 1 THEN
+        RAISE EXCEPTION 'Проверьте число порций' USING ERRCODE = 'FS422';
+    END IF;
+
+    FOR ingredient IN
+        SELECT item.product_id, item.qty * portions / recipe.base_portions AS amount,
+               product.unit::text AS unit
+        FROM public.recipes AS recipe
+        JOIN public.recipe_ingredients AS item ON item.recipe_id = recipe.id
+        JOIN public.products AS product ON product.id = item.product_id
+        WHERE recipe.id = target_recipe_id AND recipe.is_active
+        ORDER BY item.product_id
+    LOOP
+        product_id := ingredient.product_id;
+        qty := CASE WHEN ingredient.unit = 'шт' THEN ceil(ingredient.amount)
+                    ELSE round(ingredient.amount, 3) END;
+        PERFORM food.check_qty(product_id, qty);
+        RETURN NEXT;
+    END LOOP;
+
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Нет активного рецепта с ингредиентами' USING ERRCODE = 'FS422';
+    END IF;
+END;
+$$;
+
+CREATE FUNCTION food.replace_ingredients(target_recipe_id integer, items jsonb) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER
+SET search_path = pg_catalog, public, pg_temp
+AS $$
+DECLARE
+    ingredient record;
+BEGIN
+    PERFORM 1 FROM public.recipes
+    WHERE id = target_recipe_id AND author_id = food.actor() AND is_active
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RAISE insufficient_privilege;
+    END IF;
+    IF jsonb_typeof(items) IS DISTINCT FROM 'array' OR items = '[]' THEN
+        RAISE EXCEPTION 'Нужен состав' USING ERRCODE = 'FS422';
+    END IF;
+
+    DELETE FROM public.recipe_ingredients WHERE recipe_id = target_recipe_id;
+
+    FOR ingredient IN
+        SELECT * FROM jsonb_to_recordset(items) AS data (product_id integer, qty numeric)
+        ORDER BY product_id
+    LOOP
+        PERFORM food.check_qty(ingredient.product_id, ingredient.qty);
+        INSERT INTO public.recipe_ingredients (recipe_id, product_id, qty)
+        VALUES (target_recipe_id, ingredient.product_id, ingredient.qty);
+    END LOOP;
+END;
+$$;
+
+CREATE FUNCTION food.preview_recipe(target_recipe_id integer, servings integer)
+RETURNS TABLE (
+    product_id integer, needed numeric, missing numeric, known_cost numeric,
+    unknown_lines bigint, needs_confirmation boolean, items jsonb
+)
+LANGUAGE sql STABLE
+SET search_path = pg_catalog, public, pg_temp
+SET timezone = 'Europe/Moscow'
+AS $$
+    WITH needs AS (
+        SELECT * FROM food.recipe_needs(target_recipe_id, servings)
+    ), ordered AS (
+        SELECT needs.product_id, needs.qty, batch.id, batch.remaining_qty,
+               batch.expires_on, batch.total_cost, batch.initial_qty,
+               sum(batch.remaining_qty) OVER (
+                   PARTITION BY needs.product_id
+                   ORDER BY batch.expires_on NULLS LAST, entry.received_at, batch.id
+                   ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING
+               ) AS prior_qty
+        FROM needs
+        JOIN product_batches AS batch ON batch.product_id = needs.product_id
+        JOIN stock_entries AS entry ON entry.id = batch.entry_id
+        WHERE batch.remaining_qty > 0 AND batch.removed_at IS NULL
+          AND (batch.expires_on >= current_date OR batch.expires_on IS NULL)
+    ), picked AS (
+        SELECT *, least(remaining_qty, qty - coalesce(prior_qty, 0)) AS take
+        FROM ordered
+    )
+    SELECT needs.product_id, needs.qty, needs.qty - coalesce(sum(picked.take), 0),
+           coalesce(sum(picked.take * picked.total_cost / picked.initial_qty), 0),
+           count(*) FILTER (WHERE picked.id IS NOT NULL AND picked.total_cost IS NULL),
+           bool_or(picked.id IS NOT NULL AND picked.expires_on IS NULL),
+           coalesce(jsonb_agg(jsonb_build_object(
+               'batch_id', picked.id, 'qty', picked.take,
+               'expected_remaining', picked.remaining_qty, 'expires_on', picked.expires_on
+           ) ORDER BY picked.expires_on, picked.id)
+           FILTER (WHERE picked.id IS NOT NULL), '[]'::jsonb)
+    FROM needs
+    LEFT JOIN picked ON picked.product_id = needs.product_id AND picked.take > 0
+    GROUP BY needs.product_id, needs.qty
+    ORDER BY needs.product_id;
+$$;
