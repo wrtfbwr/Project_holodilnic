@@ -13,8 +13,13 @@ WHERE batch.remaining_qty > 0 AND batch.removed_at IS NULL;
 CREATE VIEW active_write_offs AS
 SELECT write_off.id, write_off.user_id, write_off.created_at, write_off.reason_id,
        reason.name AS reason, reason.is_loss,
-       round(sum(usage.cost_at_use), 2) AS total_cost,
-       CASE WHEN reason.is_loss THEN round(sum(usage.cost_at_use), 2) ELSE 0 END AS loss
+       CASE WHEN count(*) = count(usage.cost_at_use)
+            THEN round(sum(usage.cost_at_use), 2) END AS total_cost,
+       CASE WHEN NOT reason.is_loss THEN 0
+            WHEN count(*) = count(usage.cost_at_use)
+            THEN round(sum(usage.cost_at_use), 2) END AS loss,
+       round(coalesce(sum(usage.cost_at_use), 0), 2) AS known_cost,
+       count(*) - count(usage.cost_at_use) AS unknown_lines
 FROM write_offs AS write_off
 JOIN write_off_reasons AS reason ON reason.id = write_off.reason_id
 JOIN batch_usage AS usage ON usage.write_off_id = write_off.id
@@ -24,8 +29,12 @@ GROUP BY write_off.id, reason.id;
 CREATE VIEW cooking_costs AS
 SELECT cooking.id AS cooking_id, cooking.recipe_id, cooking.recipe_name,
        cooking.user_id, cooking.cooked_at, cooking.portions,
-       round(sum(usage.cost_at_use), 2) AS total_cost,
-       round(sum(usage.cost_at_use) / cooking.portions, 2) AS per_portion
+       CASE WHEN count(*) = count(usage.cost_at_use)
+            THEN round(sum(usage.cost_at_use), 2) END AS total_cost,
+       CASE WHEN count(*) = count(usage.cost_at_use)
+            THEN round(round(sum(usage.cost_at_use), 2) / cooking.portions, 2) END AS per_portion,
+       round(coalesce(sum(usage.cost_at_use), 0), 2) AS known_cost,
+       count(*) - count(usage.cost_at_use) AS unknown_lines
 FROM cookings AS cooking
 JOIN batch_usage AS usage ON usage.cooking_id = cooking.id
 WHERE cooking.cancelled_at IS NULL
