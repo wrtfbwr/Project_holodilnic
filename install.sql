@@ -7,4 +7,5 @@ SET LOCAL search_path = public, pg_catalog;
 \ir db/indexes.sql
 \ir db/seed.sql
 \ir db/triggers.sql
+\ir db/views.sql
 COMMIT;
