@@ -1,0 +1,35 @@
+digraph FoodStock {
+    graph [rankdir=LR, pad=0.2, nodesep=0.35, ranksep=0.65,
+           label="FoodStock (PostgreSQL) — внешний ключ → первичный ключ; ? — NULL",
+           labelloc=t, fontname="DejaVu Sans", fontsize=13];
+    node [shape=record, fontname="DejaVu Sans", fontsize=10];
+    edge [arrowsize=0.7];
+    audit_log [label="{audit_log|PK id : integer\lentity : text\lrow_id : integer\laction : text\lFK actor_id : integer\lchanged_at : timestamptz\lold_data : jsonb ?\lnew_data : jsonb ?\l}"];
+    batch_usage [label="{batch_usage|PK id : integer\lFK batch_id : integer\lqty : numeric(14,3)\lFK cooking_id : integer ?\lFK write_off_id : integer ?\lcost_at_use : numeric ?\l}"];
+    categories [label="{categories|PK id : smallint\lname : text\l}"];
+    cookings [label="{cookings|PK id : integer\lFK user_id : integer\lFK recipe_id : integer\lportions : integer\lcooked_at : timestamptz\lrecipe_name : text\lcancelled_at : timestamptz ?\l}"];
+    product_batches [label="{product_batches|PK id : integer\lFK entry_id : integer\lFK product_id : integer\linitial_qty : numeric(14,3)\lremaining_qty : numeric(14,3)\ltotal_cost : numeric(14,2) ?\lexpires_on : date ?\lcomment : text ?\lremoved_at : timestamptz ?\l}"];
+    products [label="{products|PK id : integer\lname : text\lFK category_id : smallint\lunit : measurement_unit\lis_active : boolean\l}"];
+    recipe_ingredients [label="{recipe_ingredients|PK FK recipe_id : integer\lPK FK product_id : integer\lqty : numeric(14,3)\l}"];
+    recipes [label="{recipes|PK id : integer\lFK author_id : integer ?\lname : text\lbase_portions : integer\linstructions : text ?\lis_active : boolean\lcategory : recipe_category ?\lcooking_time_minutes : smallint ?\l}"];
+    stock_entries [label="{stock_entries|PK id : integer\lFK user_id : integer\lreceived_at : timestamptz\lentry_type : entry_type\lremoved_at : timestamptz ?\l}"];
+    users [label="{users|PK id : integer\llogin : text\lpassword_hash : text\ldisplay_name : text\l}"];
+    write_off_reasons [label="{write_off_reasons|PK id : smallint\lname : text\lis_loss : boolean\l}"];
+    write_offs [label="{write_offs|PK id : integer\lFK user_id : integer\lFK reason_id : smallint\lcreated_at : timestamptz\lcomment : text ?\lcancelled_at : timestamptz ?\l}"];
+
+    audit_log -> users;
+    batch_usage -> product_batches;
+    batch_usage -> cookings;
+    batch_usage -> write_offs;
+    cookings -> users;
+    cookings -> recipes;
+    product_batches -> stock_entries;
+    product_batches -> products;
+    products -> categories;
+    recipe_ingredients -> recipes;
+    recipe_ingredients -> products;
+    recipes -> users;
+    stock_entries -> users;
+    write_offs -> users;
+    write_offs -> write_off_reasons;
+}
