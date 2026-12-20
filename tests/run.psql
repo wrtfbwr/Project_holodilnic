@@ -1,0 +1,10 @@
+\set ON_ERROR_STOP on
+\ir recipes.sql
+\ir ingredients.sql
+\ir cookings.sql
+\ir stock.sql
+\ir write_offs.sql
+\ir operations.sql
+\ir invariants.sql
+\ir catalog.sql
+\ir reports.sql
