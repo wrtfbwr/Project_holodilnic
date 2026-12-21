@@ -51,10 +51,14 @@ async def validation_error_response(
             fields["body"] = "Некорректный JSON"
         elif kind == "missing":
             fields[field] = "Обязательное поле"
+        elif kind == "too_short" and context.get("field_type") == "List":
+            fields[field] = f"Минимальное число позиций — {context['min_length']}"
         elif kind in {"string_too_short", "too_short"}:
             fields[field] = f"Минимум {context['min_length']} символов"
         elif kind in {"string_too_long", "too_long"}:
             fields[field] = f"Максимум {context['max_length']} символов"
+        elif kind == "greater_than":
+            fields[field] = f"Значение должно быть больше {context['gt']}"
         else:
             fields[field] = "Некорректное значение"
 

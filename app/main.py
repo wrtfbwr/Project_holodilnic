@@ -9,6 +9,7 @@ from app.auth import load_auth_settings, router as auth_router
 from app.catalog import router as catalog_router
 from app.db import open_database
 from app.errors import ApiError, api_error_response, validation_error_response
+from app.stock import router as stock_router
 
 
 @asynccontextmanager
@@ -24,6 +25,7 @@ app.add_exception_handler(ApiError, api_error_response)
 app.add_exception_handler(RequestValidationError, validation_error_response)
 app.include_router(auth_router)
 app.include_router(catalog_router)
+app.include_router(stock_router)
 
 
 @app.get("/health")
