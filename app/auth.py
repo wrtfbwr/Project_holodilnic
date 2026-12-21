@@ -11,7 +11,6 @@ from fastapi import APIRouter, Depends, Request, Response, Security
 from fastapi.security import APIKeyCookie
 from psycopg import Error
 from psycopg.errors import UniqueViolation
-from psycopg_pool import ConnectionPool
 from pydantic import (
     BaseModel,
     BeforeValidator,
@@ -21,7 +20,7 @@ from pydantic import (
     field_validator,
 )
 
-from app.db import get_pool
+from app.db import Pool
 from app.errors import ApiError, ErrorBody, ValidationErrorBody
 
 SESSION_COOKIE = "foodstock_session"
@@ -98,7 +97,6 @@ class Profile(BaseModel):
     display_name: str
 
 
-Pool = Annotated[ConnectionPool, Depends(get_pool)]
 SessionCookie = Annotated[
     str | None, Security(APIKeyCookie(name=SESSION_COOKIE, auto_error=False))
 ]
@@ -220,8 +218,7 @@ def login(
     return Profile(id=user_id, display_name=display_name)
 
 
-@router.get("/me", responses={401: {"model": ErrorBody}})
-def me(response: Response, pool: Pool, digest: SessionDigest) -> Profile:
+def current_user(response: Response, pool: Pool, digest: SessionDigest) -> Profile:
     with pool.connection() as conn:
         user = conn.execute(
             """
@@ -237,6 +234,14 @@ def me(response: Response, pool: Pool, digest: SessionDigest) -> Profile:
         raise ApiError(401, "session_required", "Войдите в аккаунт")
     response.headers["Cache-Control"] = "no-store"
     return Profile(id=user[0], display_name=user[1])
+
+
+CurrentUser = Annotated[Profile, Depends(current_user)]
+
+
+@router.get("/me", responses={401: {"model": ErrorBody}})
+def me(user: CurrentUser) -> Profile:
+    return user
 
 
 @router.post(
