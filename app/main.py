@@ -1,9 +1,27 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 import psycopg
 from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.exceptions import RequestValidationError
 
-from app.db import lifespan
+from app.auth import load_auth_settings, router as auth_router
+from app.db import open_database
+from app.errors import ApiError, api_error_response, validation_error_response
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    app.state.auth = load_auth_settings()
+    with open_database() as pool:
+        app.state.db_pool = pool
+        yield
+
 
 app = FastAPI(title="FoodStock API", lifespan=lifespan)
+app.add_exception_handler(ApiError, api_error_response)
+app.add_exception_handler(RequestValidationError, validation_error_response)
+app.include_router(auth_router)
 
 
 @app.get("/health")

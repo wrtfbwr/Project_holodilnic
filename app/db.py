@@ -1,13 +1,13 @@
 import os
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import Iterator
+from contextlib import contextmanager
 
-from fastapi import FastAPI
+from fastapi import Request
 from psycopg_pool import ConnectionPool
 
 
-@asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+@contextmanager
+def open_database() -> Iterator[ConnectionPool]:
     database_url = os.environ.get("DATABASE_URL")
     if not database_url:
         raise RuntimeError("DATABASE_URL is required")
@@ -23,11 +23,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         pool.wait(timeout=5)
         with pool.connection() as conn:
             database_info = conn.execute(
-                "SELECT current_user, revision FROM food.version"
+                """
+                SELECT current_user, revision, to_regclass('food.auth_sessions') IS NOT NULL
+                FROM food.version
+                """
             ).fetchone()
 
-        if database_info != ("foodstock_app", 12):
+        if not database_info or database_info[:2] != ("foodstock_app", 12):
             raise RuntimeError("Expected FoodStock schema 012 and role foodstock_app")
+        if not database_info[2]:
+            raise RuntimeError("Apply migrations/001_auth_sessions.sql before starting the API")
 
-        app.state.db_pool = pool
-        yield
+        yield pool
+
+
+def get_pool(request: Request) -> ConnectionPool:
+    return request.app.state.db_pool
