@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ShoppingBasket, Utensils, Trash2, RefreshCw } from "lucide-react";
+import { ShoppingBasket, RefreshCw } from "lucide-react";
 import { request } from "../api/api";
 import "../styles/analytics.css";
 
@@ -7,87 +7,34 @@ type Line = {
   day: string;
   name: string;
   value: number;
-  unit: string;
-  quantity?: number;
-  measure?: string;
-  unknown?: number;
 };
 type Spending = { day: string; category_name: string; spent: string };
-type Used = {
-  day: string;
-  product_name: string;
-  unit: string;
-  used_qty: string;
-};
-type Loss = Omit<Used, "used_qty"> & {
-  lost_qty: string;
-  known_loss: string;
-  unknown_lines: number;
-};
-type Page<T> = {
-  items: T[];
-  total: number;
-  total_spent?: string;
-  total_known_loss?: string;
-  total_unknown_lines?: number;
-};
-async function report<T>(path: string, params: string) {
-  const items: T[] = [];
+type Data = { rows: Line[]; spent: number };
+async function reports(params: string): Promise<Data> {
+  const rows: Line[] = [];
   for (;;) {
-    const page = await request<Page<T>>(
-      "/reports/" + path + "?" + params + "&limit=100&offset=" + items.length,
+    const page = await request<{
+      items: Spending[];
+      total: number;
+      total_spent: string;
+    }>("/reports/spending?" + params + "&limit=100&offset=" + rows.length);
+    rows.push(
+      ...page.items.map((i) => ({
+        day: i.day,
+        name: i.category_name,
+        value: Number(i.spent),
+      })),
     );
-    items.push(...page.items);
-    if (items.length >= page.total) return { ...page, items };
+    if (rows.length >= page.total)
+      return { rows, spent: Number(page.total_spent) };
     if (!page.items.length) throw Error("Отчёт изменился. Обновите данные.");
   }
 }
-async function reports(params: string) {
-  const [money, used, lost] = await Promise.all([
-    report<Spending>("spending", params),
-    report<Used>("consumption", params),
-    report<Loss>("losses", params),
-  ]);
-  const rows: Line[][] = [
-    money.items.map((i) => ({
-      day: i.day,
-      name: i.category_name,
-      value: Number(i.spent),
-      unit: "₽",
-    })),
-    used.items.map((i) => ({
-      day: i.day,
-      name: i.product_name,
-      value: Number(i.used_qty),
-      unit: i.unit,
-    })),
-    lost.items.map((i) => ({
-      day: i.day,
-      name: i.product_name,
-      value: Number(i.known_loss),
-      unit: "₽",
-      quantity: Number(i.lost_qty),
-      measure: i.unit,
-      unknown: i.unknown_lines,
-    })),
-  ];
-  return {
-    rows,
-    spent: Number(money.total_spent),
-    loss: Number(lost.total_known_loss),
-    unknown: lost.total_unknown_lines || 0,
-  };
-}
-type Data = Awaited<ReturnType<typeof reports>>;
 const shift = (day: string, n: number) =>
   new Date(Date.parse(day) + n * 86400000).toISOString().slice(0, 10);
-const fmt = (n: number, u: string) =>
-  n.toLocaleString("ru-RU", { maximumFractionDigits: u === "₽" ? 2 : 3 }) +
-  " " +
-  u;
+const fmt = (n: number) =>
+  n.toLocaleString("ru-RU", { maximumFractionDigits: 2 }) + " ₽";
 const sum = (list: Line[]) => list.reduce((s, i) => s + i.value, 0);
-const labels = ["Расходы", "Потребление", "Потери"];
-const units = ["г", "мл", "шт"];
 export function Analytics({ userId }: { userId: number }) {
   const today = new Date().toLocaleDateString("sv-SE", {
     timeZone: "Europe/Moscow",
@@ -97,8 +44,7 @@ export function Analytics({ userId }: { userId: number }) {
     [mine, scope] = useState(false);
   const [version, reload] = useState(0),
     [data, set] = useState<Data>(),
-    [error, fail] = useState(""),
-    [tab, choose] = useState(0);
+    [error, fail] = useState("");
   const valid =
     from && to && from <= to && from >= "0001-01-01" && to <= "9999-12-30";
   useEffect(() => {
@@ -122,11 +68,6 @@ export function Analytics({ userId }: { userId: number }) {
       active = false;
     };
   }, [from, to, mine, userId, version, valid]);
-  const amounts =
-    data &&
-    units
-      .filter((u) => data.rows[1].some((r) => r.unit === u))
-      .map((u) => fmt(sum(data.rows[1].filter((r) => r.unit === u)), u));
   return (
     <main className="analytics">
       <section>
@@ -187,43 +128,19 @@ export function Analytics({ userId }: { userId: number }) {
       ) : error ? (
         <p role="alert">{error} · Попробуйте обновить данные.</p>
       ) : !data ? (
-        <p role="status">Загружаем отчёты…</p>
+        <p role="status">Загружаем расходы…</p>
       ) : (
         <>
-          <div className="metrics">
-            {[ShoppingBasket, Utensils, Trash2].map((Icon, i) => (
-              <button
-                key={i}
-                aria-pressed={tab === i}
-                onClick={() => choose(i)}
-              >
-                <span>
-                  <Icon />
-                  {labels[i]}
-                </span>
-                <strong>
-                  {i === 0
-                    ? fmt(data.spent, "₽")
-                    : i === 1
-                      ? amounts?.join(" · ") || "Нет данных"
-                      : fmt(data.loss, "₽")}
-                </strong>
-                <span>
-                  {i === 0
-                    ? "Сумма покупок"
-                    : i === 1
-                      ? "Приготовлено и съедено"
-                      : data.unknown
-                        ? "Без цены: " + data.unknown + " поз."
-                        : "Стоимость потерь"}
-                </span>
-              </button>
-            ))}
-          </div>
+          <section className="metrics">
+            <span>
+              <ShoppingBasket />
+              Расходы за период
+            </span>
+            <strong>{fmt(data.spent)}</strong>
+          </section>
           <Charts
-            key={tab + "-" + version + "-" + from + to + mine}
-            tab={tab}
-            source={data.rows[tab]}
+            key={version + "-" + from + to + mine}
+            rows={data.rows}
             from={from}
             to={to}
           />
@@ -233,27 +150,19 @@ export function Analytics({ userId }: { userId: number }) {
   );
 }
 function Charts({
-  tab,
-  source,
+  rows,
   from,
   to,
 }: {
-  tab: number;
-  source: Line[];
+  rows: Line[];
   from: string;
   to: string;
 }) {
-  const [unit, change] = useState(
-    units.find((u) => source.some((r) => r.unit === u)) || "г",
-  );
   const [selected, select] = useState("");
-  if (!source.length)
+  if (!rows.length)
     return (
-      <article className="empty noReport">
-        За этот период данных нет. Выберите другой период или показатель.
-      </article>
+      <article className="empty noReport">За этот период покупок нет.</article>
     );
-  const rows = source.filter((r) => tab !== 1 || r.unit === unit);
   const days = (Date.parse(to) - Date.parse(from)) / 86400000 + 1;
   const size = days <= 45 ? 10 : days <= 1096 ? 7 : 4;
   const key = (d: string) => d.slice(0, size);
@@ -274,7 +183,6 @@ function Charts({
     buckets.set(key(r.day), (buckets.get(key(r.day)) || 0) + r.value);
   const values = [...buckets].sort(([a], [b]) => a.localeCompare(b));
   const peak = Math.max(...values.map(([, v]) => v));
-  const measure = tab === 1 ? unit : "₽";
   const subset = selected ? rows.filter((r) => key(r.day) === selected) : rows;
   const groups = new Map<string, Line[]>();
   for (const r of subset) {
@@ -288,43 +196,25 @@ function Charts({
       <article className="trend">
         <section>
           <h2>
-            {labels[tab]}{" "}
+            Расходы{" "}
             {size === 10 ? "по дням" : size === 7 ? "по месяцам" : "по годам"}
           </h2>
-          {tab === 1 && (
-            <div className="filters">
-              {units
-                .filter((u) => source.some((r) => r.unit === u))
-                .map((u) => (
-                  <button
-                    key={u}
-                    className={unit === u ? "primary" : ""}
-                    onClick={() => {
-                      change(u);
-                      select("");
-                    }}
-                  >
-                    {u}
-                  </button>
-                ))}
-            </div>
-          )}
         </section>
         <section className="caption">
           {selected
-            ? label(selected) + " · " + fmt(buckets.get(selected)!, measure)
+            ? label(selected) + " · " + fmt(buckets.get(selected)!)
             : "Максимум за " +
               (size === 10 ? "день" : size === 7 ? "месяц" : "год") +
               " · " +
-              fmt(peak, measure)}
+              fmt(peak)}
           {selected && <button onClick={() => select("")}>Весь период</button>}
         </section>
         <div className="bars">
           {values.map(([d, v]) => (
             <button
               key={d}
-              title={label(d) + " · " + fmt(v, measure)}
-              aria-label={label(d) + " · " + fmt(v, measure)}
+              title={label(d) + " · " + fmt(v)}
+              aria-label={label(d) + " · " + fmt(v)}
               aria-pressed={selected === d}
               onClick={() => select(selected === d ? "" : d)}
             >
@@ -345,31 +235,16 @@ function Charts({
           {dates.length > 1 && <span>{label(dates[dates.length - 1])}</span>}
         </section>
         <p>Выберите столбец, чтобы посмотреть разбивку за этот период.</p>
-        {tab === 2 && (
-          <p>
-            Показана известная стоимость. Суммы по дням округлены до копеек.
-            Позиции без цены отмечены в списке.
-          </p>
-        )}
       </article>
       <article className="breakdown">
-        <h2>{tab ? "По продуктам" : "По категориям"}</h2>
+        <h2>По категориям</h2>
         {!ranked.length && <p>Нет операций</p>}
         {ranked.map(([name, items]) => (
           <div key={name}>
             <section>
               <span>{name}</span>
-              <b>{fmt(sum(items), measure)}</b>
+              <b>{fmt(sum(items))}</b>
             </section>
-            {tab === 2 && (
-              <sub>
-                {fmt(
-                  items.reduce((s, r) => s + (r.quantity || 0), 0),
-                  items[0].measure!,
-                )}
-                {items.some((r) => r.unknown) ? " · Есть позиции без цены" : ""}
-              </sub>
-            )}
             <div>
               <span
                 style={{
