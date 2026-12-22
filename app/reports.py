@@ -78,6 +78,25 @@ class ConsumptionLine(BaseModel):
     used_qty: Decimal
 
 
+class LossLine(BaseModel):
+    day: date
+    user_id: int
+    display_name: str | None
+    product_id: int
+    product_name: str
+    unit: Unit
+    lost_qty: Decimal
+    known_loss: Decimal
+    unknown_lines: int = Field(description="Количество строк списания без известной стоимости")
+
+
+class LossReport(ReportPage[LossLine]):
+    total_known_loss: Decimal = Field(
+        description="Известная стоимость потерь за весь период, округлённая в конце"
+    )
+    total_unknown_lines: int = Field(description="Количество строк списания без известной стоимости")
+
+
 @router.get("/spending")
 def spending(
     filters: Annotated[SpendingFilters, Query()], pool: Pool
@@ -159,4 +178,59 @@ def consumption(
         total=rows[0]["total"],
         date_from=filters.date_from,
         date_to=filters.date_to,
+    )
+
+
+@router.get("/losses")
+def losses(filters: Annotated[ProductReportFilters, Query()], pool: Pool) -> LossReport:
+    params = filters.query_parameters()
+    with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cursor:
+        rows = cursor.execute(
+            """
+            WITH matching AS (
+                SELECT (w.created_at AT TIME ZONE 'Europe/Moscow')::date AS day,
+                       w.user_id, batch.product_id, trim_scale(sum(line.qty)) AS lost_qty,
+                       coalesce(sum(line.cost_at_use), 0) AS raw_known_loss,
+                       count(*) FILTER (WHERE line.cost_at_use IS NULL) AS unknown_lines
+                FROM public.write_offs AS w
+                JOIN public.write_off_reasons AS reason ON reason.id = w.reason_id
+                JOIN public.batch_usage AS line ON line.write_off_id = w.id
+                JOIN public.product_batches AS batch ON batch.id = line.batch_id
+                WHERE reason.is_loss AND w.cancelled_at IS NULL
+                  AND w.created_at >= (%(date_from)s::timestamp AT TIME ZONE 'Europe/Moscow')
+                  AND w.created_at < (%(date_to)s::timestamp AT TIME ZONE 'Europe/Moscow')
+                  AND (%(user_id)s::integer IS NULL OR w.user_id = %(user_id)s)
+                  AND (%(product_id)s::integer IS NULL OR batch.product_id = %(product_id)s)
+                GROUP BY 1, 2, 3
+            )
+            SELECT page.*, member.display_name, product.name AS product_name, product.unit,
+                   summary.total, summary.total_known_loss, summary.total_unknown_lines
+            FROM (
+                SELECT count(*) AS total,
+                       round(coalesce(sum(raw_known_loss), 0), 2) AS total_known_loss,
+                       coalesce(sum(unknown_lines), 0)::bigint AS total_unknown_lines
+                FROM matching
+            ) AS summary
+            LEFT JOIN (
+                SELECT day, user_id, product_id, lost_qty, unknown_lines,
+                       round(raw_known_loss, 2) AS known_loss
+                FROM matching
+                ORDER BY day DESC, user_id, product_id
+                LIMIT %(limit)s OFFSET %(offset)s
+            ) AS page ON true
+            LEFT JOIN public.products AS product ON product.id = page.product_id
+            LEFT JOIN public.household_members AS member ON member.id = page.user_id
+            ORDER BY page.day DESC, page.user_id, page.product_id
+            """,
+            params,
+        ).fetchall()
+    return LossReport(
+        items=[LossLine.model_validate(row) for row in rows if row["day"] is not None],
+        limit=filters.limit,
+        offset=filters.offset,
+        total=rows[0]["total"],
+        date_from=filters.date_from,
+        date_to=filters.date_to,
+        total_known_loss=rows[0]["total_known_loss"],
+        total_unknown_lines=rows[0]["total_unknown_lines"],
     )
