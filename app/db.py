@@ -10,9 +10,11 @@ from psycopg_pool import ConnectionPool
 
 @contextmanager
 def open_database() -> Iterator[ConnectionPool]:
-    database_url = os.environ.get("DATABASE_URL")
-    if not database_url:
-        raise RuntimeError("DATABASE_URL is required")
+    database_url = os.environ.get("DATABASE_URL", "")
+    if not database_url and not all(
+        os.environ.get(key) for key in ("PGHOST", "PGDATABASE", "PGUSER")
+    ):
+        raise RuntimeError("Set DATABASE_URL or PGHOST, PGDATABASE and PGUSER")
 
     with ConnectionPool(
         conninfo=database_url,

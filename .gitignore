@@ -1,3 +1,4 @@
 .env
+.env.compose
 .venv/
 __pycache__/
