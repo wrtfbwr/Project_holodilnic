@@ -1,9 +1,13 @@
+import json
+from datetime import date
 from decimal import Decimal
+from functools import partial
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Path, Query
 from psycopg import Error
 from psycopg.rows import dict_row
+from psycopg.types.json import set_json_loads
 from pydantic import BaseModel, Field
 
 from app.auth import current_user
@@ -47,9 +51,17 @@ class MissingIngredient(BaseModel):
     missing_qty: Decimal
 
 
+class PlannedBatch(BaseModel):
+    batch_id: int
+    qty: Decimal
+    expected_remaining: Decimal
+    expires_on: date | None
+
+
 class RecipeIngredient(MissingIngredient):
     required_qty: Decimal
     needs_confirmation: bool
+    batches: list[PlannedBatch]
 
 
 class RecipePreview(Recipe):
@@ -217,6 +229,7 @@ def suggest_recipes(
 def preview_recipe(recipe_id: RecipeId, pool: Pool, servings: Servings = 1) -> RecipePreview:
     try:
         with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cursor:
+            set_json_loads(partial(json.loads, parse_float=Decimal), cursor)
             rows = cursor.execute(
                 """
                 WITH selected AS MATERIALIZED (
@@ -226,7 +239,8 @@ def preview_recipe(recipe_id: RecipeId, pool: Pool, servings: Servings = 1) -> R
                 )
                 SELECT selected.*, need.product_id, product.name AS product_name, product.unit,
                        trim_scale(need.needed) AS required_qty,
-                       trim_scale(need.missing) AS missing_qty, need.needs_confirmation
+                       trim_scale(need.missing) AS missing_qty, need.needs_confirmation,
+                       need.items AS batches
                 FROM selected
                 CROSS JOIN LATERAL food.preview_recipe(selected.id, %s) AS need
                 JOIN public.products AS product ON product.id = need.product_id
