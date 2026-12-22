@@ -7,8 +7,8 @@ import {
   X,
   RefreshCw,
 } from "lucide-react";
-import { pages, request, ApiError } from "./api";
-import "./activity.css";
+import { pages, request, ApiError } from "../api/api";
+import "../styles/activity.css";
 
 type User = { user_id: number; display_name: string | null };
 type EventBase = User & { cancelled_at: string | null; can_cancel: boolean };

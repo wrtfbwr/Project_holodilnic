@@ -10,23 +10,23 @@ import {
   CircleAlert,
   X,
 } from "lucide-react";
-import art from "./burrito.png";
+import art from "./assets/burrito.png";
 import "@fontsource/manrope/latin-700.css";
 import "@fontsource/manrope/cyrillic-700.css";
 import "@fontsource/manrope/cyrillic-800.css";
-import "./style.css";
+import "./styles/style.css";
 
-import { request, catalog, fridge, Product, Category } from "./api";
-import { Batches, WriteOff } from "./Batches";
-import { Analytics } from "./Analytics";
-import { Activity } from "./Activity";
-import { Recipes, featuredName, Suggestion } from "./Recipes";
-import { Purchase } from "./Purchase";
-import { groupStock, Group, Stock } from "./Stock";
+import { request, catalog, fridge, Product, Category } from "./api/api";
+import { Batches, WriteOff } from "./components/Batches";
+import { Analytics } from "./pages/Analytics";
+import { Activity } from "./pages/Activity";
+import { Recipes, featuredName, Suggestion } from "./pages/Recipes";
+import { Purchase } from "./components/Purchase";
+import { groupStock, Group, Stock } from "./pages/Stock";
 const pages = ["Холодильник", "Рецепты", "Аналитика", "История"];
-import "./stock.css";
-import { Session, Account, Brand } from "./Session";
-import type { Profile } from "./api";
+import "./styles/stock.css";
+import { Session, Account, Brand } from "./components/Session";
+import type { Profile } from "./api/api";
 function App({ profile, exit }: { profile: Profile; exit: () => void }) {
   const [date, setDate] = useState("");
   const [groups, update] = useState<Group[]>([]);

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ShoppingBasket, Utensils, Trash2, RefreshCw } from "lucide-react";
-import { request } from "./api";
-import "./analytics.css";
+import { request } from "../api/api";
+import "../styles/analytics.css";
 
 type Line = {
   day: string;

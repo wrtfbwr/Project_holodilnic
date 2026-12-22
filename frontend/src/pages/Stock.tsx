@@ -25,7 +25,7 @@ function status(d: number) {
 }
 
 import { useState } from "react";
-import { Batch, Product, Category, normalize } from "./api";
+import { Batch, Product, Category, normalize } from "../api/api";
 import {
   Plus,
   Search,

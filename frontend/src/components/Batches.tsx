@@ -10,9 +10,9 @@ import {
   deleteBatch,
   reasons,
   writeOff,
-} from "./api";
-import type { Group } from "./Stock";
-import "./batches.css";
+} from "../api/api";
+import type { Group } from "../pages/Stock";
+import "../styles/batches.css";
 
 type Actions = {
   busy: boolean;

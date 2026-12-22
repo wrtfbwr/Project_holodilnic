@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { Plus, Search, ChevronRight, X, Minus, Trash2 } from "lucide-react";
-import { request, ApiError, Product } from "./api";
-import "./recipes.css";
+import { request, ApiError, Product } from "../api/api";
+import "../styles/recipes.css";
 const categories: Record<string, string> = {
   breakfast: "Завтраки",
   main_course: "Основные блюда",

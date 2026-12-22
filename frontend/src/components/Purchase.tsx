@@ -7,7 +7,7 @@ import {
   normalize,
   purchase,
   createProduct,
-} from "./api";
+} from "../api/api";
 
 const blank = () => ({
   product_id: 0,
