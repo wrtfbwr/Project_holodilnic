@@ -36,6 +36,13 @@ TotalCost = Annotated[
 ]
 
 
+class BatchUsageItem(BaseModel):
+    batch_id: int = Field(strict=True, gt=0, le=2_147_483_647)
+    qty: Quantity
+    expected_remaining: Quantity
+    confirm_unknown: bool = Field(default=False, strict=True)
+
+
 class EntryItem(BaseModel):
     product_id: int = Field(strict=True, gt=0, le=2_147_483_647)
     qty: Quantity

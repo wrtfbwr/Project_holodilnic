@@ -12,22 +12,15 @@ from app.db import Pool, actor_transaction
 from app.errors import ApiError, ErrorBody, ValidationErrorBody
 from app.pagination import Page, Pagination
 from app.recipes import MAX_SERVINGS
-from app.stock import Quantity
+from app.stock import BatchUsageItem
 
 router = APIRouter(prefix="/cookings", tags=["cookings"], responses={401: {"model": ErrorBody}})
-
-
-class CookingItem(BaseModel):
-    batch_id: int = Field(strict=True, gt=0, le=2_147_483_647)
-    qty: Quantity
-    expected_remaining: Quantity
-    confirm_unknown: bool = Field(default=False, strict=True)
 
 
 class CookingCreate(BaseModel):
     recipe_id: int = Field(strict=True, gt=0, le=2_147_483_647)
     servings: int = Field(strict=True, ge=1, le=MAX_SERVINGS)
-    items: list[CookingItem] = Field(min_length=1)
+    items: list[BatchUsageItem] = Field(min_length=1)
 
 
 class CookingCreated(BaseModel):
