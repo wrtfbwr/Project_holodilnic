@@ -21,8 +21,10 @@ router = APIRouter(
 
 RecipeCategory = Literal["breakfast", "main_course", "soup", "salad", "snack", "dessert", "drink"]
 RecipeStatus = Literal["available", "needs_confirmation", "missing"]
+SuggestionStatus = Literal[RecipeStatus, "unsupported_portions"]
+MAX_SERVINGS = 100
 RecipeId = Annotated[int, Path(gt=0, le=2_147_483_647)]
-Servings = Annotated[int, Query(ge=1, le=100)]
+Servings = Annotated[int, Query(ge=1, le=MAX_SERVINGS)]
 
 
 class RecipeFilters(Pagination):
@@ -56,6 +58,21 @@ class RecipePreview(Recipe):
     status: RecipeStatus
     needs_confirmation: bool
     ingredients: list[RecipeIngredient]
+
+
+class SuggestionFilters(RecipeFilters):
+    servings: int = Field(default=1, ge=1, le=MAX_SERVINGS)
+    status: SuggestionStatus | None = None
+
+
+class RecipeSuggestion(Recipe):
+    status: SuggestionStatus
+    needs_confirmation: bool
+    missing_ingredients: list[MissingIngredient]
+
+
+class RecipeSuggestions(Page[RecipeSuggestion]):
+    servings: int
 
 
 @router.get("")
@@ -92,6 +109,107 @@ def list_recipes(filters: Annotated[RecipeFilters, Query()], pool: Pool) -> Page
         limit=filters.limit,
         offset=filters.offset,
         total=rows[0]["total"],
+    )
+
+
+@router.get("/suggestions")
+def suggest_recipes(
+    filters: Annotated[SuggestionFilters, Query()], pool: Pool
+) -> RecipeSuggestions:
+    with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cursor:
+        rows = cursor.execute(
+            """
+            WITH matching AS (
+                SELECT id, name, category, base_portions, cooking_time_minutes
+                FROM public.recipes
+                WHERE is_active
+                  AND (%(category)s::public.recipe_category IS NULL OR category = %(category)s)
+                  AND strpos(food.product_key(name), food.product_key(%(q)s)) > 0
+            ),
+            requirements AS (
+                -- Match food.recipe_needs rounding. Validate the range per recipe below.
+                SELECT r.id AS recipe_id, p.id AS product_id, p.name AS product_name, p.unit,
+                       CASE WHEN p.unit = 'шт' THEN ceil(scaled.qty)
+                            ELSE round(scaled.qty, 3) END AS required_qty
+                FROM matching AS r
+                JOIN public.recipe_ingredients AS i ON i.recipe_id = r.id
+                JOIN public.products AS p ON p.id = i.product_id
+                CROSS JOIN LATERAL (
+                    SELECT i.qty * %(servings)s / r.base_portions AS qty
+                ) AS scaled
+            ),
+            stock AS (
+                SELECT product_id,
+                       sum(remaining_qty) FILTER (WHERE expired IS FALSE) AS valid_qty,
+                       sum(remaining_qty) FILTER (WHERE expired IS NULL) AS unknown_qty
+                FROM public.fridge_batches
+                WHERE expired IS NOT TRUE
+                  AND product_id IN (SELECT product_id FROM requirements)
+                GROUP BY product_id
+            ),
+            ingredient_status AS (
+                SELECT requirements.*,
+                       greatest(required_qty - coalesce(stock.valid_qty, 0)
+                                - coalesce(stock.unknown_qty, 0), 0) AS missing_qty,
+                       required_qty > coalesce(stock.valid_qty, 0)
+                           AND coalesce(stock.unknown_qty, 0) > 0 AS needs_confirmation
+                FROM requirements
+                LEFT JOIN stock USING (product_id)
+            ),
+            recipe_status AS (
+                SELECT recipe_id, bool_or(needs_confirmation) AS needs_confirmation,
+                       CASE
+                           WHEN NOT bool_and(required_qty > 0 AND required_qty < 100000000000)
+                               THEN 'unsupported_portions'
+                           WHEN bool_or(missing_qty > 0) THEN 'missing'
+                           WHEN bool_or(needs_confirmation) THEN 'needs_confirmation'
+                           ELSE 'available'
+                       END AS status,
+                       coalesce(
+                           jsonb_agg(jsonb_build_object(
+                               'product_id', product_id, 'product_name', product_name,
+                               'unit', unit, 'missing_qty', trim_scale(missing_qty)::text
+                           ) ORDER BY product_id) FILTER (WHERE missing_qty > 0),
+                           '[]'::jsonb
+                       ) AS missing_ingredients
+                FROM ingredient_status
+                GROUP BY recipe_id
+            ),
+            filtered AS (
+                SELECT matching.*, recipe_status.status,
+                       CASE WHEN recipe_status.status = 'unsupported_portions' THEN false
+                            ELSE recipe_status.needs_confirmation END AS needs_confirmation,
+                       CASE WHEN recipe_status.status = 'unsupported_portions' THEN '[]'::jsonb
+                            ELSE recipe_status.missing_ingredients END AS missing_ingredients
+                FROM matching
+                JOIN recipe_status ON recipe_status.recipe_id = matching.id
+                WHERE %(status)s::text IS NULL OR recipe_status.status = %(status)s
+            )
+            SELECT page.*, summary.total
+            FROM (SELECT count(*) AS total FROM filtered) AS summary
+            LEFT JOIN (
+                SELECT *
+                FROM filtered
+                ORDER BY name, id
+                LIMIT %(limit)s OFFSET %(offset)s
+            ) AS page ON true
+            ORDER BY page.name, page.id
+            """,
+            {
+                "category": filters.category,
+                "q": filters.q,
+                "servings": filters.servings,
+                "status": filters.status,
+                "limit": filters.limit,
+                "offset": filters.offset,
+            },
+        ).fetchall()
+    return RecipeSuggestions(
+        items=[RecipeSuggestion.model_validate(row) for row in rows if row["id"] is not None],
+        limit=filters.limit,
+        offset=filters.offset,
+        total=rows[0]["total"],
+        servings=filters.servings,
     )
 
 
