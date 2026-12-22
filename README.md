@@ -22,3 +22,13 @@ docker compose --env-file .env.compose up --build --wait
 ```sh
 docker compose --env-file .env.compose down
 ```
+
+## Сквозные тесты
+
+Тесты создают пользователей и партии через API. Запускайте их в отдельном Compose-проекте с новым томом.
+
+```sh
+docker compose --env-file .env.compose -p foodstock-check up --build --wait
+docker compose --env-file .env.compose -p foodstock-check run --rm api-tests
+docker compose --env-file .env.compose -p foodstock-check down -v
+```
