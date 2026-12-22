@@ -11,6 +11,7 @@ from app.cookings import router as cookings_router
 from app.db import open_database
 from app.errors import ApiError, api_error_response, validation_error_response
 from app.recipes import router as recipes_router
+from app.reports import router as reports_router
 from app.stock import router as stock_router
 from app.write_offs import router as write_offs_router
 
@@ -32,6 +33,7 @@ app.include_router(stock_router)
 app.include_router(recipes_router)
 app.include_router(cookings_router)
 app.include_router(write_offs_router)
+app.include_router(reports_router)
 
 
 @app.get("/health")
