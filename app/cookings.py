@@ -1,11 +1,16 @@
-from fastapi import APIRouter, Depends
+from datetime import datetime
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Path, Query
 from psycopg import Error
+from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
 from app.auth import CurrentUser, require_same_origin
 from app.db import Pool, actor_transaction
 from app.errors import ApiError, ErrorBody, ValidationErrorBody
+from app.pagination import Page, Pagination
 from app.recipes import MAX_SERVINGS
 from app.stock import Quantity
 
@@ -27,6 +32,18 @@ class CookingCreate(BaseModel):
 
 class CookingCreated(BaseModel):
     cooking_id: int
+
+
+class CookingEvent(BaseModel):
+    cooking_id: int
+    recipe_id: int | None
+    recipe_name: str
+    user_id: int
+    display_name: str | None
+    servings: int
+    cooked_at: datetime
+    cancelled_at: datetime | None
+    can_cancel: bool
 
 
 @router.post(
@@ -64,3 +81,59 @@ def create_cooking(body: CookingCreate, pool: Pool, user: CurrentUser) -> Cookin
         raise
 
     return CookingCreated(cooking_id=cooking_id)
+
+
+@router.get("", responses={422: {"model": ValidationErrorBody}})
+def list_cookings(
+    pagination: Annotated[Pagination, Query()], pool: Pool, user: CurrentUser
+) -> Page[CookingEvent]:
+    with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cursor:
+        rows = cursor.execute(
+            """
+            SELECT page.*, summary.total, member.display_name,
+                   page.user_id = %(user_id)s AND page.cancelled_at IS NULL AS can_cancel
+            FROM (SELECT count(*) AS total FROM public.cookings) AS summary
+            LEFT JOIN (
+                SELECT id AS cooking_id, recipe_id, recipe_name, user_id,
+                       portions AS servings, cooked_at, cancelled_at
+                FROM public.cookings
+                ORDER BY cooked_at DESC, id DESC
+                LIMIT %(limit)s OFFSET %(offset)s
+            ) AS page ON true
+            LEFT JOIN public.household_members AS member ON member.id = page.user_id
+            ORDER BY page.cooked_at DESC, page.cooking_id DESC
+            """,
+            {"user_id": user.id, "limit": pagination.limit, "offset": pagination.offset},
+        ).fetchall()
+    return Page[CookingEvent](
+        items=[CookingEvent.model_validate(row) for row in rows if row["cooking_id"] is not None],
+        limit=pagination.limit,
+        offset=pagination.offset,
+        total=rows[0]["total"],
+    )
+
+
+@router.post(
+    "/{cooking_id}/cancel",
+    status_code=204,
+    dependencies=[Depends(require_same_origin)],
+    responses={
+        403: {"model": ErrorBody},
+        409: {"model": ErrorBody},
+        422: {"model": ValidationErrorBody},
+    },
+)
+def cancel_cooking(
+    cooking_id: Annotated[int, Path(gt=0, le=2_147_483_647)], pool: Pool, user: CurrentUser
+) -> None:
+    try:
+        with actor_transaction(pool, user.id) as conn:
+            conn.execute("SELECT food.cancel_cooking(%s, %s)", (user.id, cooking_id))
+    except Error as error:
+        if error.sqlstate == "42501":
+            raise ApiError(
+                403, "cancellation_forbidden", "Отменить готовку может только её автор"
+            ) from error
+        if error.sqlstate == "FS409":
+            raise ApiError(409, "cooking_already_cancelled", "Готовка уже отменена") from error
+        raise
