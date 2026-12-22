@@ -1,5 +1,0 @@
-const fs=require("fs"),dir="dist/assets/",files=fs.readdirSync(dir)
-const read=ext=>fs.readFileSync(dir+files.find(x=>x.endsWith(ext)),"utf8")
-const css=read(".css").replace(/url\(\.\/([^)]+)\)/g,(_,f)=>"url(data:font/woff2;base64,"+fs.readFileSync(dir+f).toString("base64")+")")
-const js=read(".js").replace(files.find(x=>x.endsWith(".png")),"data:image/png;base64,"+fs.readFileSync("burrito.png").toString("base64"))
-fs.writeFileSync("FoodStock.html",fs.readFileSync("index.html","utf8").replace(/<script.*<\/script>/,()=>"<style>"+css+"</style><script type=module>"+js+"</script>"))

@@ -1,10 +1,9 @@
 node_modules/
 dist/
 .pnpm-store/
-FoodStock.html
-preview.png
 .env
 .env.*
 !.env.example
 *.log
-check.cjs
+start-local.cmd
+local-run.py

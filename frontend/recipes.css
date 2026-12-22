@@ -1,0 +1,180 @@
+.cookbook article {
+  grid-column: 1/-1;
+  padding-bottom: 24px;
+}
+.recipeTools,
+.portions,
+.recipeLine {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.recipeTools {
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+}
+.recipeTools label {
+  flex: 1;
+  min-width: 160px;
+  padding: 12px;
+}
+.recipeTools select,
+.recipeTools label,
+.recipeForm textarea,
+.recipeForm input,
+.recipeForm select {
+  border: 1px solid #dfe7df;
+  border-radius: 12px;
+  margin: 0;
+  padding: 12px;
+  background: white;
+  font: inherit;
+  color: inherit;
+  min-width: 0;
+}
+.recipeTools select,
+.recipeTools label {
+  width: auto;
+  min-height: 46px;
+}
+.portions {
+  gap: 6px;
+  white-space: nowrap;
+}
+.portions button {
+  border-radius: 50%;
+  background: #eef4e9;
+  width: 32px;
+  height: 32px;
+}
+.portions input {
+  width: 44px;
+  text-align: center;
+  appearance: textfield;
+  padding: 0;
+  margin: 0;
+  border: none;
+}
+.portions input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.recipeGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(315px, 100%), 1fr));
+  gap: 14px;
+}
+.recipeGrid button {
+  border: 1px solid #e6ebe2;
+  border-radius: 18px;
+  padding: 18px;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  text-align: left;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+}
+.recipeGrid button:hover {
+  background: #f6f9ee;
+}
+.recipeGrid i {
+  background: #f5f6ef;
+  font-size: 24px;
+  width: 46px;
+  height: 46px;
+}
+.recipeGrid .pill {
+  white-space: normal;
+  grid-column: 1/-1;
+  margin-top: 8px;
+}
+.cookbook .pager,
+.recipeActions {
+  margin: 24px 0 0;
+}
+.cookbook [role="status"] {
+  background: #e5efcc;
+  padding: 14px;
+  border-radius: 12px;
+}
+.recipeDialog {
+  width: min(540px, 95%);
+  max-height: 92dvh;
+  overflow-wrap: anywhere;
+}
+.recipeDialog fieldset {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: none;
+}
+.recipeDialog section {
+  color: inherit;
+  flex-wrap: wrap;
+}
+.recipeDialog h2 {
+  padding-right: 25px;
+}
+.ingredient {
+  padding: 10px 0;
+  border-top: 1px solid #e6ebe2;
+}
+.shortage,
+.recipeDialog [role="alert"] {
+  color: #a33b21;
+  margin-top: 8px;
+}
+.recipeDialog p {
+  white-space: pre-line;
+}
+.recipeDialog .ack {
+  background: #fff1d2;
+  padding: 12px;
+  border-radius: 12px;
+}
+.recipeDialog .ack input {
+  width: 18px;
+  flex: none;
+}
+.recipeDialog .primary + button {
+  margin: 14px auto 0;
+}
+.recipeForm label {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  margin-top: 12px;
+}
+.recipeForm textarea,
+.recipeForm input,
+.recipeForm select {
+  width: 100%;
+  margin-top: 5px;
+}
+.recipeLine {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24% 22px 22px;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.cookbook button:disabled {
+  cursor: default;
+}
+@media (max-width: 620px) {
+  .cookbook > section {
+    flex-wrap: wrap;
+  }
+  .recipeTools > * {
+    flex: 1 1 100%;
+    max-width: 100%;
+  }
+  .recipeDialog {
+    padding: 18px;
+  }
+  .recipeDialog section {
+    font-size: 14px;
+  }
+  .recipeForm input,
+  .recipeForm select {
+    padding: 9px;
+  }
+}

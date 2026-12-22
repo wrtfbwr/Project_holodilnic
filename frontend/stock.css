@@ -1,0 +1,99 @@
+.tools .sorting,
+.category {
+  flex: 0 1 auto;
+  color: #164635;
+  gap: 6px;
+  min-width: 0;
+}
+.sorting select,
+.category select {
+  width: auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font-size: 13px;
+}
+.category {
+  margin-left: auto;
+  max-width: 170px;
+}
+.filters {
+  flex-wrap: wrap;
+}
+.empty {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  gap: 18px;
+  text-align: center;
+  min-height: 290px;
+}
+.empty svg.lucide-refrigerator {
+  width: 50px;
+  height: 50px;
+  color: #72917b;
+}
+.empty h2 {
+  font-size: 22px;
+}
+.empty button,
+.details button:not(.primary) {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.details > sub {
+  margin: -12px 0 18px;
+  font-size: 14px;
+}
+.details section {
+  background: #e5efcc;
+  padding: 16px;
+  border-radius: 14px;
+  margin-bottom: 22px;
+}
+.details strong {
+  font-size: 21px;
+}
+.details .pill {
+  margin-left: auto;
+}
+.details button:not(.primary) {
+  margin: 16px auto 0;
+  color: #9e4428;
+}
+.details button:disabled {
+  cursor: default;
+}
+dialog h2,
+.row span {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 620px) {
+  .category {
+    margin: 8px 0 0;
+    width: 100%;
+    max-width: none;
+  }
+  .category select,
+  .sorting select {
+    font-size: 11px;
+  }
+  .tools .sorting {
+    gap: 2px;
+    max-width: 135px;
+  }
+  .sorting svg {
+    display: none;
+  }
+}
+.dishIcon {
+  font-size: 64px;
+  text-align: center;
+  padding: 24px 0;
+}
+.recipe h2 {
+  overflow-wrap: anywhere;
+}

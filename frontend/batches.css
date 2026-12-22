@@ -1,0 +1,75 @@
+.details button.batchRow:not(.primary) {
+  width: 100%;
+  margin: 0;
+  padding: 16px 0;
+  border-bottom: 1px solid #e6ebe3;
+  color: inherit;
+  text-decoration: none;
+  text-align: left;
+  justify-content: space-between;
+}
+.batchRow:hover {
+  background: #f6f8f2;
+}
+.batchRow .pill {
+  white-space: normal;
+}
+.batchForm fieldset {
+  border: 0;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+.batchForm label {
+  display: block;
+  font-size: 13px;
+  margin: 12px 0;
+  color: #36574d;
+}
+.batchForm input,
+.batchForm select {
+  display: block;
+  width: 100%;
+  margin: 5px 0;
+  padding: 10px;
+  border: 1px solid #dbe4db;
+  border-radius: 10px;
+  outline-color: #49886d;
+}
+.batchForm button:not(.primary) {
+  margin: 16px auto 0;
+}
+.batchForm .remove,
+.batchForm [role="alert"] {
+  color: #a33b21;
+}
+.batchForm .danger {
+  background: #a33b21;
+}
+.batchForm .usage {
+  background: #f6f8f2;
+  border-radius: 14px;
+  padding: 1px 14px;
+  margin: 10px 0;
+}
+.batchForm .usage label,
+.batchForm .ack {
+  display: flex;
+}
+.batchForm input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: #154c40;
+}
+.usage input:not([type="checkbox"]) {
+  background: white;
+  margin: 0 0 0 auto;
+  width: 48%;
+}
+.batchForm sub {
+  line-height: 1.5;
+}
+.batchForm button:disabled {
+  opacity: 0.55;
+}

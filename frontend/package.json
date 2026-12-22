@@ -1,2 +1,19 @@
-{"scripts":{"build":"vite build --base=./ && node pack.cjs","dev":"vite"},"dependencies":{"react":"^19","react-dom":"^19","vite":"^7","lucide-react":"^0.540.0","@fontsource/manrope":"^5"}}
-
+{
+  "scripts": {
+    "build": "tsc && vite build",
+    "dev": "vite"
+  },
+  "dependencies": {
+    "@fontsource/manrope": "^5",
+    "lucide-react": "^0.540.0",
+    "react": "^19",
+    "react-dom": "^19",
+    "vite": "^7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "~5.9.3"
+  }
+}

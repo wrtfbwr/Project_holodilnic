@@ -1,0 +1,157 @@
+.welcome,
+.checking {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+}
+.authCard {
+  display: grid;
+  grid-template-columns: 45% 55%;
+  width: min(880px, 100%);
+  background: white;
+  border-radius: 28px;
+  overflow: hidden;
+  box-shadow: 0 12px 60px #12392210;
+  border: 1px solid #e6e9df;
+}
+.intro {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 36px;
+  color: white;
+  background: #103e34;
+  font-size: 19px;
+}
+.intro strong {
+  font-size: 26px;
+  letter-spacing: -1px;
+}
+.intro img {
+  margin: 36px auto;
+  aspect-ratio: 1.28;
+}
+.intro > div {
+  color: #daf98a;
+}
+.authCard form {
+  padding: 42px 12%;
+  align-self: center;
+}
+.authCard fieldset {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: none;
+}
+.authCard h1 {
+  font-size: 32px;
+  margin-bottom: 24px;
+}
+.authField {
+  margin: 14px 0;
+}
+.authField label {
+  font-size: 13px;
+  color: #36574d;
+}
+.authField > div {
+  position: relative;
+}
+.authField input {
+  margin: 6px 0 0;
+  padding: 12px 42px 12px 14px;
+  border: 1px solid #dce5dd;
+  border-radius: 12px;
+  outline-color: #49886d;
+}
+.authField button {
+  position: absolute;
+  right: 0;
+  top: 6px;
+  bottom: 0;
+  width: 44px;
+  color: #64736c;
+}
+.authCard em {
+  display: block;
+  color: #a33b21;
+  font-style: normal;
+  font-size: 13px;
+}
+.authCard .primary {
+  width: 100%;
+  margin: 24px 0 16px;
+}
+.change {
+  margin: auto;
+  color: #165747;
+}
+.change:hover {
+  text-decoration: underline;
+}
+
+.account {
+  position: relative;
+}
+.account span {
+  max-width: 12vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.account > div {
+  position: absolute;
+  z-index: 5;
+  right: 0;
+  top: calc(100% + 10px);
+  background: white;
+  color: #193e35;
+  box-shadow: 0 8px 32px #12392222;
+  border-radius: 16px;
+  padding: 18px;
+  width: 210px;
+  overflow-wrap: anywhere;
+}
+.account strong {
+  font-size: 16px;
+  letter-spacing: 0;
+}
+.account > div button {
+  margin-top: 16px;
+  color: #a33b21;
+}
+@media (max-width: 720px) {
+  .welcome {
+    padding: 12px;
+  }
+  .authCard {
+    display: block;
+    max-width: 440px;
+  }
+  .intro {
+    padding: 20px 24px;
+    flex-direction: row;
+    align-items: center;
+  }
+  .intro img {
+    margin: 0;
+    width: 78px;
+  }
+  .intro > div {
+    display: none;
+  }
+  .authCard form {
+    padding: 24px;
+  }
+  .authCard h1 {
+    font-size: 26px;
+  }
+  .authField input {
+    font-size: 16px;
+  }
+  .account span {
+    max-width: 28vw;
+  }
+}
