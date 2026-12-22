@@ -1,10 +1,10 @@
 import re
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query
-from psycopg import Error
+from fastapi import APIRouter, Depends, Path, Query
+from psycopg import Connection, Error
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, BeforeValidator, Field, field_validator
@@ -43,10 +43,8 @@ class BatchUsageItem(BaseModel):
     confirm_unknown: bool = Field(default=False, strict=True)
 
 
-class EntryItem(BaseModel):
+class BatchFields(BaseModel):
     product_id: int = Field(strict=True, gt=0, le=2_147_483_647)
-    qty: Quantity
-    total_cost: TotalCost
     expires_on: date | None
     comment: str | None = Field(default=None, max_length=300, pattern=r"^[^\x00]*$")
 
@@ -58,6 +56,33 @@ class EntryItem(BaseModel):
         if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", value):
             raise ValueError("Expected YYYY-MM-DD or null")
         return date.fromisoformat(value)
+
+
+class EntryItem(BatchFields):
+    qty: Quantity
+    total_cost: TotalCost
+
+
+class BatchUpdate(BatchFields):
+    initial_qty: Quantity
+    total_cost: TotalCost | None
+
+
+class BatchDetails(BaseModel):
+    batch_id: int
+    entry_id: int
+    kind: Literal["purchase", "initial", "gift"]
+    received_at: datetime
+    product_id: int
+    product_name: str
+    unit: Unit
+    initial_qty: Decimal
+    remaining_qty: Decimal
+    total_cost: Decimal | None
+    expires_on: date | None
+    comment: str | None
+    can_edit: bool
+    can_delete: bool
 
 
 class EntryCreate(BaseModel):
@@ -81,6 +106,102 @@ class FridgeBatch(BaseModel):
 
 class FridgePage(Page[FridgeBatch]):
     as_of_date: date
+
+
+BatchId = Annotated[int, Path(gt=0, le=2_147_483_647)]
+BATCH_ERRORS = {404: {"model": ErrorBody}, 422: {"model": ValidationErrorBody}}
+
+
+def read_batch(conn: Connection, batch_id: int, user_id: int) -> BatchDetails:
+    with conn.cursor(row_factory=dict_row) as cursor:
+        row = cursor.execute(
+            """
+            SELECT b.id AS batch_id, b.entry_id, e.entry_type AS kind, e.received_at,
+                   b.product_id, p.name AS product_name, p.unit,
+                   trim_scale(b.initial_qty) AS initial_qty,
+                   trim_scale(b.remaining_qty) AS remaining_qty,
+                   b.total_cost, b.expires_on, b.comment,
+                   e.user_id = %(user_id)s AS can_edit,
+                   e.user_id = %(user_id)s AND b.initial_qty = b.remaining_qty AS can_delete
+            FROM public.product_batches AS b
+            JOIN public.stock_entries AS e ON e.id = b.entry_id
+            JOIN public.products AS p ON p.id = b.product_id
+            WHERE b.id = %(batch_id)s AND b.removed_at IS NULL AND e.removed_at IS NULL
+            """,
+            {"batch_id": batch_id, "user_id": user_id},
+        ).fetchone()
+    if row is None:
+        raise ApiError(404, "batch_not_found", "Партия не найдена")
+    return BatchDetails.model_validate(row)
+
+
+def require_batch_owner(batch: BatchDetails) -> None:
+    if not batch.can_edit:
+        raise ApiError(403, "batch_edit_forbidden", "Изменить партию может только её автор")
+
+
+@router.get("/batches/{batch_id}", responses=BATCH_ERRORS)
+def get_batch(batch_id: BatchId, pool: Pool, user: CurrentUser) -> BatchDetails:
+    with pool.connection() as conn:
+        return read_batch(conn, batch_id, user.id)
+
+
+@router.put(
+    "/batches/{batch_id}",
+    dependencies=[Depends(require_same_origin)],
+    responses={**BATCH_ERRORS, 403: {"model": ErrorBody}, 409: {"model": ErrorBody}},
+)
+def update_batch(
+    batch_id: BatchId, body: BatchUpdate, pool: Pool, user: CurrentUser
+) -> BatchDetails:
+    try:
+        with actor_transaction(pool, user.id) as conn:
+            require_batch_owner(read_batch(conn, batch_id, user.id))
+            conn.execute(
+                "SELECT food.edit_batch(%s, %s, %s, %s, %s, %s)",
+                (
+                    batch_id, body.product_id, body.initial_qty,
+                    body.total_cost, body.expires_on, body.comment,
+                ),
+            )
+            return read_batch(conn, batch_id, user.id)
+    except Error as error:
+        if error.sqlstate == "FS409":
+            raise ApiError(
+                409, "batch_edit_conflict", "Правку нельзя применить к текущему состоянию партии"
+            ) from error
+        if error.sqlstate == "42501":
+            raise ApiError(404, "batch_not_found", "Партия не найдена") from error
+        if error.sqlstate == "FS422":
+            raise ApiError(
+                422,
+                "validation_error",
+                "Проверьте данные партии",
+                fields={"batch": error.diag.message_primary or "Проверьте данные партии"},
+            ) from error
+        raise
+
+
+@router.delete(
+    "/batches/{batch_id}",
+    status_code=204,
+    dependencies=[Depends(require_same_origin)],
+    responses={**BATCH_ERRORS, 403: {"model": ErrorBody}, 409: {"model": ErrorBody}},
+)
+def delete_batch(batch_id: BatchId, pool: Pool, user: CurrentUser) -> None:
+    try:
+        with actor_transaction(pool, user.id) as conn:
+            batch = read_batch(conn, batch_id, user.id)
+            require_batch_owner(batch)
+            conn.execute("SELECT food.remove_entry(%s, %s)", (batch.entry_id, batch_id))
+    except Error as error:
+        if error.sqlstate == "FS409":
+            raise ApiError(
+                409, "batch_delete_conflict", "Партия уже использована или недоступна"
+            ) from error
+        if error.sqlstate == "42501":
+            raise ApiError(404, "batch_not_found", "Партия не найдена") from error
+        raise
 
 
 @router.post(
