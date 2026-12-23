@@ -144,6 +144,7 @@ export const writeOff = (
   reason_id: number,
   items: {
     batch_id: number;
+    expected_product_id: number;
     qty: string;
     expected_remaining: string;
     confirm_unknown: boolean;

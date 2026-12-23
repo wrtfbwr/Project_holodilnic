@@ -330,6 +330,7 @@ export function WriteOff({
         );
       items.push({
         batch_id: b.batch_id,
+        expected_product_id: b.product_id,
         qty,
         expected_remaining: String(b.remaining_qty),
         confirm_unknown: !b.expires_on && unknown,

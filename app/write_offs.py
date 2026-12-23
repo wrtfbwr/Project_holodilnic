@@ -24,9 +24,13 @@ class WriteOffReason(BaseModel):
     is_loss: bool
 
 
+class WriteOffItem(BatchUsageItem):
+    expected_product_id: int = Field(strict=True, gt=0, le=2_147_483_647)
+
+
 class WriteOffCreate(BaseModel):
     reason_id: int = Field(strict=True, gt=0, le=32_767)
-    items: list[BatchUsageItem] = Field(min_length=1)
+    items: list[WriteOffItem] = Field(min_length=1)
     comment: str | None = Field(default=None, max_length=300, pattern=r"^[^\x00]*$")
 
 

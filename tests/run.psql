@@ -4,6 +4,10 @@
 \ir cookings.sql
 \ir stock.sql
 \ir write_offs.sql
+SELECT to_regprocedure('food.lock_write_off_batches(jsonb)') IS NOT NULL AS has_product_snapshot \gset
+\if :has_product_snapshot
+    \ir write_off_snapshot.sql
+\endif
 \ir operations.sql
 \ir invariants.sql
 \ir catalog.sql

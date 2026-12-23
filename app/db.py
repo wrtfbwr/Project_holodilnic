@@ -35,7 +35,8 @@ def open_database() -> Iterator[ConnectionPool]:
             database_info = conn.execute(
                 """
                 SELECT current_user, revision, to_regclass('food.auth_sessions') IS NOT NULL,
-                       to_regprocedure('food.refresh_monthly_spending()') IS NOT NULL
+                       to_regprocedure('food.refresh_monthly_spending()') IS NOT NULL,
+                       to_regprocedure('food.lock_write_off_batches(jsonb)') IS NOT NULL
                 FROM food.version
                 """
             ).fetchone()
@@ -46,6 +47,8 @@ def open_database() -> Iterator[ConnectionPool]:
             raise RuntimeError("Apply migrations/001_auth_sessions.sql before starting the API")
         if not database_info[3]:
             raise RuntimeError("Apply migrations/002_monthly_spending.sql before starting the API")
+        if not database_info[4]:
+            raise RuntimeError("Apply migrations/003_write_off_product_snapshot.sql before starting the API")
 
         yield pool
 

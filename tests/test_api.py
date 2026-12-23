@@ -97,6 +97,7 @@ class FoodStockApiTests(unittest.TestCase):
             "reason_id": reason_id,
             "items": [{
                 "batch_id": batch_id, "qty": qty, "expected_remaining": batch["remaining_qty"],
+                "expected_product_id": batch["product_id"],
             }],
         })
 
@@ -235,6 +236,31 @@ class FoodStockApiTests(unittest.TestCase):
         self.call("GET", fridge + "&expiry_status=invalid", 422)
         self.call("GET", f"/entries?date_from={today}&date_to={today}", 422)
         self.call("GET", "/fridge?expires_by=123", 422)
+
+    def test_write_off_rejects_batch_with_changed_product(self):
+        user = self.signed_in()
+        original = self.new_product()
+        replacement = self.new_product()
+        expiry = str(self.moscow_date() + timedelta(days=2))
+        self.purchase(original, {"qty": "100", "total_cost": "50", "expires_on": expiry})
+        batch_id = self.batches(original["id"])[0]["batch_id"]
+        batch_path = f"/batches/{batch_id}"
+        reasons = self.call("GET", "/write-off-reasons")
+        reason = next(reason["id"] for reason in reasons if not reason["is_loss"])
+        item = {"batch_id": batch_id, "qty": "10", "expected_remaining": "100"}
+        self.call("POST", "/write-offs", 422, {"reason_id": reason, "items": [item]})
+
+        self.call("PUT", batch_path, body={
+            "product_id": replacement["id"], "initial_qty": "100",
+            "total_cost": "50", "expires_on": expiry,
+        })
+        stale = item | {"expected_product_id": original["id"]}
+        result = self.call("POST", "/write-offs", 409, {"reason_id": reason, "items": [stale]})
+        self.assertEqual(result["code"], "write_off_conflict")
+        self.assertEqual(self.call("GET", batch_path)["remaining_qty"], "100")
+        self.assertEqual(self.call("GET", f"/write-offs?user_id={user['id']}")["total"], 0)
+        self.write_off(batch_id, reason, "10")
+        self.assertEqual(self.call("GET", batch_path)["remaining_qty"], "90")
 
     def test_recipe_cooking_conflict_and_archive(self):
         self.signed_in()
