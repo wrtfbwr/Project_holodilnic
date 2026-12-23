@@ -1,3 +1,8 @@
+import { useState } from "react";
+import { Search, ChevronRight } from "lucide-react";
+import type { Batch, Product, Category } from "../api/api";
+import { nextDay, useList } from "../components/Lists";
+
 const icons: Record<string, string> = {
   Молоко: "🥛",
   "Сыр Гауда": "🧀",
@@ -8,10 +13,7 @@ const icons: Record<string, string> = {
   Рис: "🍚",
   Помидоры: "🍅",
 };
-import { useState } from "react";
-import { Batch, Product, Category } from "../api/api";
-import { useList } from "../components/Lists";
-import { Search, ChevronRight } from "lucide-react";
+
 export function groupStock(
   items: Batch[],
   date: string,
@@ -32,24 +34,20 @@ export function groupStock(
           : Infinity,
       }))
       .sort((a, b) => a.d - b.d);
-    const { product_name: name, unit, d } = parts[0];
+    const { product_name: name, unit } = parts[0];
     const category =
       categories.find(
         (c) => c.id === products.find((p) => p.id === id)?.category_id,
       )?.name || "";
-    const sum = (list: typeof parts) =>
-      +list.reduce((s, b) => s + Number(b.remaining_qty), 0).toFixed(3);
+    const quantity = parts.reduce((sum, batch) => sum + Number(batch.remaining_qty), 0);
     return {
       id,
       name,
       unit,
       category,
       parts,
-      d,
       icon: icons[name] || "🍽️",
-      qty: sum(parts),
-      bad: sum(parts.filter((b) => b.expiry_status === "expired")),
-      soon: parts.some((b) => b.d >= 0 && b.d <= 2),
+      qty: +quantity.toFixed(3),
     };
   });
 }
@@ -66,20 +64,24 @@ export type Summary = {
 };
 export function Stock({
   version,
+  asOfDate,
   categories,
   show,
 }: {
   version: number;
+  asOfDate?: string;
   categories: Category[];
   show: (id: number) => void;
 }) {
   const [q, search] = useState(""),
     [category, filter] = useState(""),
     [tab, choose] = useState(0);
-  const now = new Date().toLocaleDateString("sv-SE", {
+  const [sort, sortBy] = useState("name:asc");
+  const [sortField, sortOrder] = sort.split(":");
+  const now = asOfDate ?? new Date().toLocaleDateString("sv-SE", {
     timeZone: "Europe/Moscow",
   });
-  const soon = new Date(Date.parse(now) + 172800000).toISOString().slice(0, 10);
+  const soon = nextDay(nextDay(now));
   const list = useList<Summary>(
     "/fridge/products",
     {
@@ -87,21 +89,35 @@ export function Stock({
       category_id: category,
       expiry_status: ["", "valid", "expired", "unknown"][tab],
       expires_by: tab === 1 ? soon : "",
+      sort: sortField,
+      order: sortOrder,
     },
-    version,
+    version + ":" + now,
   );
   return (
     <article>
-      <div className="tools">
+      <div className="tools stockTools">
         <label>
           <Search />
           <input
             placeholder="Найти продукт"
+            aria-label="Найти продукт"
             type="search"
             maxLength={128}
             value={q}
             onChange={(e) => search(e.target.value)}
           />
+        </label>
+        <label className="sorting">
+          <select
+            aria-label="Сортировка продуктов"
+            value={sort}
+            onChange={(e) => sortBy(e.target.value)}
+          >
+            <option value="name:asc">Название А–Я</option>
+            <option value="name:desc">Название Я–А</option>
+            <option value="expiry:asc">Ближайший срок</option>
+          </select>
         </label>
         <label className="sorting">
           <select
@@ -150,6 +166,7 @@ export function Stock({
                 choose(0);
                 filter("");
                 search("");
+                sortBy("name:asc");
               }}
             >
               Сбросить фильтры
@@ -158,7 +175,7 @@ export function Stock({
         ) : (
           <>
             <small className="row">
-              <span>Продукт · А–Я</span>
+              <span>Продукт</span>
               <span>{tab ? "Выбрано" : "Остаток"}</span>
               <span>Срок годности</span>
             </small>

@@ -35,23 +35,19 @@ export class ApiError extends Error {
 export async function request<T>(
   path: string,
   body?: unknown,
-  method = "POST",
+  method = body === undefined ? "GET" : "POST",
   signal?: AbortSignal,
 ): Promise<T> {
   const res = await fetch(path, {
     credentials: "include",
     signal,
-    ...(path === "/auth/logout" || path.endsWith("/cancel")
-      ? { method: "POST" }
-      : body
-        ? {
-            method,
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(body),
-          }
-        : method === "DELETE"
-          ? { method }
-          : {}),
+    method,
+    ...(body === undefined
+      ? {}
+      : {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        }),
   }).catch((error) => {
     if (signal?.aborted) throw error;
     throw new ApiError(
@@ -117,16 +113,19 @@ export async function me(): Promise<Profile | null> {
   }
 }
 export async function logout() {
-  await request("/auth/logout");
+  await request<void>("/auth/logout", undefined, "POST");
 }
-export type BatchInfo = Omit<Batch, "expiry_status"> & {
+export type EntryBatch = Omit<Batch, "expiry_status"> & {
   initial_qty: string;
   total_cost: string | null;
   comment: string | null;
-  kind: string;
-  received_at: string;
   can_edit: boolean;
   can_delete: boolean;
+};
+export type BatchInfo = EntryBatch & {
+  entry_id: number;
+  kind: "purchase" | "initial" | "gift";
+  received_at: string;
 };
 export type Reason = { id: number; name: string; is_loss: boolean };
 export const batchInfo = (id: number) => request<BatchInfo>("/batches/" + id);

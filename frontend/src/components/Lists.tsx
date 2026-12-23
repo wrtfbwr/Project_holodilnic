@@ -28,10 +28,19 @@ export function costs(c: Costs, kind: "cook" | "loss" | "use") {
 }
 export const nextDay = (s: string) =>
   new Date(Date.parse(s) + 86400000).toISOString().slice(0, 10);
+export function isCalendarDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value < "0001-01-01")
+    return false;
+  const time = Date.parse(value);
+  return (
+    Number.isFinite(time) &&
+    new Date(time).toISOString().slice(0, 10) === value
+  );
+}
 export function useList<T>(
   path: string,
   params: Record<string, string | number | undefined>,
-  version = 0,
+  version: string | number = 0,
   limit = 12,
 ) {
   const key =

@@ -1,4 +1,9 @@
-import { useList, ProductSearch, money } from "../components/Lists";
+import {
+  useList,
+  ProductSearch,
+  money,
+  isCalendarDate,
+} from "../components/Lists";
 import type { Product, Category } from "../api/api";
 import { useEffect, useState } from "react";
 import { ShoppingBasket, RefreshCw } from "lucide-react";
@@ -11,12 +16,10 @@ type Line = {
   value: number;
 };
 type Spending = {
-  month: string;
-  day: string;
   category_name: string;
   spent: string;
-};
-type Data = { rows: Line[]; spent: number };
+} & ({ month: string } | { day: string });
+type Data = { rows: Line[] | null; spent: number };
 async function reports(
   params: string,
   monthly: boolean,
@@ -39,15 +42,13 @@ async function reports(
       signal,
     );
     if (page.total > 2000)
-      throw Error(
-        "Для графика доступно до 2 000 строк. Сократите период или выберите категорию.",
-      );
+      return { rows: null, spent: Number(page.total_spent) };
     if (expected !== undefined && expected !== page.total)
       throw Error("Отчёт изменился. Обновите данные.");
     expected = page.total;
     rows.push(
       ...page.items.map((i) => ({
-        day: monthly ? i.month : i.day,
+        day: "month" in i ? i.month : i.day,
         name: i.category_name,
         value: Number(i.spent),
       })),
@@ -82,15 +83,18 @@ export function Analytics({ userId }: { userId: number }) {
       .then(store)
       .catch(() => store([]));
   }, [version]);
-  const first = monthly && from ? from.slice(0, 7) + "-01" : from;
-  const until =
-    monthly && to
-      ? shift(to.slice(0, 7) + "-01", 32).slice(0, 7) + "-01"
-      : to
-        ? shift(to, 1)
-        : "";
+  const lastAllowedDate = monthly ? "9999-11-30" : "9999-12-30";
   const valid =
-    from && to && from <= to && from >= "0001-01-01" && to <= "9999-12-30";
+    isCalendarDate(from) &&
+    isCalendarDate(to) &&
+    from <= to &&
+    to <= lastAllowedDate;
+  const first = monthly ? from.slice(0, 7) + "-01" : from;
+  const until = valid
+    ? monthly
+      ? shift(to.slice(0, 7) + "-01", 32).slice(0, 7) + "-01"
+      : shift(to, 1)
+    : "";
   useEffect(() => {
     let active = true;
     set(undefined);
@@ -119,7 +123,7 @@ export function Analytics({ userId }: { userId: number }) {
       controller.abort();
       active = false;
     };
-  }, [from, to, mine, userId, version, valid, tab, monthly, category]);
+  }, [first, until, mine, userId, version, valid, tab, monthly, category]);
   return (
     <main className="analytics">
       <section>
@@ -167,7 +171,7 @@ export function Analytics({ userId }: { userId: number }) {
           <input
             type="date"
             min="0001-01-01"
-            max="9999-12-30"
+            max={lastAllowedDate}
             value={from}
             onChange={(e) => start(e.target.value)}
           />
@@ -177,7 +181,7 @@ export function Analytics({ userId }: { userId: number }) {
           <input
             type="date"
             min="0001-01-01"
-            max="9999-12-30"
+            max={lastAllowedDate}
             value={to}
             onChange={(e) => end(e.target.value)}
           />
@@ -222,7 +226,7 @@ export function Analytics({ userId }: { userId: number }) {
         </div>
       )}
       {!valid ? (
-        <p role="alert">Укажите начало и конец периода в правильном порядке.</p>
+        <p role="alert">Проверьте даты и порядок начала и конца периода.</p>
       ) : tab ? (
         <ProductsReport
           key={tab}
@@ -245,13 +249,20 @@ export function Analytics({ userId }: { userId: number }) {
             </span>
             <strong>{fmt(data.spent)}</strong>
           </section>
-          <Charts
-            key={version + "-" + from + to + mine + monthly + category}
-            monthly={monthly}
-            rows={data.rows}
-            from={first}
-            to={shift(until, -1)}
-          />
+          {data.rows ? (
+            <Charts
+              key={version + "-" + from + to + mine + monthly + category}
+              monthly={monthly}
+              rows={data.rows}
+              from={first}
+              to={shift(until, -1)}
+            />
+          ) : (
+            <article>
+              Сократите период или выберите категорию, чтобы построить график.
+              График строится по отчётам до 2 000 строк.
+            </article>
+          )}
         </>
       )}
     </main>
@@ -369,19 +380,35 @@ function Charts({
   );
 }
 
-type ReportRow = {
+type ReportProduct = {
   product_id: number;
-  day: string;
-  display_name: string;
   product_name: string;
   unit: string;
+};
+type ConsumptionRow = ReportProduct & {
+  day: string;
   used_qty: string;
+};
+type LossRow = ReportProduct & {
+  day: string;
+  user_id: number;
+  display_name: string | null;
   lost_qty: string;
   known_loss: string;
+  product_known_loss: string;
+  product_unknown_lines: number;
   unknown_lines: number;
+};
+type RankingRow = ReportProduct & {
+  used_qty: string;
   events: number;
   popularity_rank: number;
 };
+type ReportRow = ConsumptionRow | LossRow | RankingRow;
+const isLoss = (row: ReportRow): row is LossRow => "lost_qty" in row;
+const isRanked = (row: ReportRow): row is RankingRow => "events" in row;
+const isConsumption = (row: ReportRow): row is ConsumptionRow =>
+  !isLoss(row) && !isRanked(row);
 function ProductsReport({
   tab,
   from,
@@ -444,7 +471,7 @@ function ProductsReport({
                   to={to}
                   product={product}
                   user={user}
-                  rows={list.items}
+                  rows={list.items.filter(isConsumption)}
                   total={list.total}
                 />
               ) : (
@@ -458,22 +485,28 @@ function ProductsReport({
               />
             )}
             <h3>Подробности</h3>
-            {list.items.map((r, i) => (
-              <section key={i}>
+            {list.items.map((r) => (
+              <section
+                key={
+                  isRanked(r)
+                    ? r.product_id
+                    : [r.day, r.product_id, isLoss(r) ? r.user_id : ""].join(":")
+                }
+              >
                 <div>
-                  {tab === 3 ? "№" + r.popularity_rank + " · " : ""}
+                  {isRanked(r) ? "№" + r.popularity_rank + " · " : ""}
                   {r.product_name}
                   <sub>
-                    {tab === 3
+                    {isRanked(r)
                       ? "Событий употребления · " + r.events
                       : r.day.split("-").reverse().join(".") +
-                        (r.display_name ? " · " + r.display_name : "")}
+                        (isLoss(r) && r.display_name ? " · " + r.display_name : "")}
                   </sub>
                 </div>
                 <b>
-                  {Number(tab === 2 ? r.lost_qty : r.used_qty)} {r.unit}
+                  {Number(isLoss(r) ? r.lost_qty : r.used_qty)} {r.unit}
                 </b>
-                {tab === 2 && (
+                {isLoss(r) && (
                   <span>
                     {r.unknown_lines
                       ? (Number(r.known_loss) > 0
@@ -504,12 +537,13 @@ function Comparison({
   partial: boolean;
 }) {
   const points = ranking
-    ? rows.map((r) => ({
+    ? rows.filter(isRanked).map((r) => ({
+        id: r.product_id,
         name: "№" + r.popularity_rank + " · " + r.product_name,
         value: r.events,
         detail: r.events + " соб. · " + r.used_qty + " " + r.unit,
       }))
-    : losses(rows);
+    : lossPoints(rows.filter(isLoss));
   const max = Math.max(...points.map((p) => p.value));
   return (
     <div className="comparison">
@@ -519,13 +553,13 @@ function Comparison({
           : "Известная стоимость потерь, ₽"}
       </h2>
       <p>
-        {partial ? "Сравнение по текущей странице" : "За весь выбранный период"}
+        {partial ? "Показаны продукты текущей страницы. " : ""}
         {ranking
-          ? " · Места по всему отчёту"
-          : " · Без позиций с неизвестной ценой"}
+          ? "Места по всему отчёту"
+          : "Суммы по продуктам за весь период округлены отдельно от общего итога"}
       </p>
-      {points.map((p, i) => (
-        <div className="compareLine" key={i}>
+      {points.map((p) => (
+        <div className="compareLine" key={p.id}>
           <div>
             <span>{p.name}</span>
             <strong>{p.detail}</strong>
@@ -540,33 +574,18 @@ function Comparison({
     </div>
   );
 }
-function losses(rows: ReportRow[]) {
-  const byProduct = new Map<
-    number,
-    { name: string; value: number; unknown: number }
-  >();
-  for (const r of rows) {
-    const item = byProduct.get(r.product_id) ?? {
-      name: r.product_name,
-      value: 0,
-      unknown: 0,
-    };
-    item.value += Math.round(Number(r.known_loss) * 100);
-    item.unknown += r.unknown_lines;
-    byProduct.set(r.product_id, item);
-  }
-  return [...byProduct.values()]
-    .sort((a, b) => b.value - a.value)
-    .map(({ name, value, unknown }) => ({
-      name,
-      value,
-      detail: unknown
-        ? (value ? money(value / 100) + " · " : "") +
-          "Без цены: " +
-          unknown +
-          " поз."
-        : money(value / 100),
-    }));
+function lossPoints(rows: LossRow[]) {
+  const byProduct = new Map(rows.map((row) => [row.product_id, row]));
+  return Array.from(byProduct.values(), (row) => ({
+    id: row.product_id,
+    name: row.product_name,
+    value: Number(row.product_known_loss),
+    detail:
+      money(row.product_known_loss) +
+      (row.product_unknown_lines
+        ? " · Без цены: " + row.product_unknown_lines + " поз."
+        : ""),
+  })).sort((a, b) => b.value - a.value);
 }
 function DailyUsage({
   rows,
@@ -576,7 +595,7 @@ function DailyUsage({
   from,
   to,
 }: {
-  rows: ReportRow[];
+  rows: ConsumptionRow[];
   total: number;
   product: Product;
   user?: number;
@@ -584,7 +603,7 @@ function DailyUsage({
   to: string;
 }) {
   const days = (Date.parse(to) - Date.parse(from)) / 86400000;
-  const [all, set] = useState<ReportRow[]>();
+  const [all, set] = useState<ConsumptionRow[]>();
   const [error, fail] = useState("");
   const [picked, pick] = useState("");
   const partial = total > rows.length;
@@ -599,9 +618,9 @@ function DailyUsage({
         product_id: String(product.id),
       });
       if (user) params.set("user_id", String(user));
-      const points: ReportRow[] = [];
+      const points: ConsumptionRow[] = [];
       for (let offset = 0; offset < total; offset += 100) {
-        const page = await request<{ items: ReportRow[]; total: number }>(
+        const page = await request<{ items: ConsumptionRow[]; total: number }>(
           "/reports/consumption?" + params + "&limit=100&offset=" + offset,
           undefined,
           "GET",

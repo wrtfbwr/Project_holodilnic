@@ -5,6 +5,7 @@ import {
   useList,
   ProductSearch,
   nextDay,
+  isCalendarDate,
 } from "../components/Lists";
 import { Editor } from "../components/Batches";
 import { useEffect, useState } from "react";
@@ -17,7 +18,7 @@ import {
   X,
   RefreshCw,
 } from "lucide-react";
-import { Product, BatchInfo, request, ApiError } from "../api/api";
+import { Product, EntryBatch, request, ApiError } from "../api/api";
 import "../styles/activity.css";
 
 type User = { user_id: number; display_name: string | null };
@@ -65,7 +66,7 @@ type Entry = User & {
   entry_id: number;
   received_at: string;
   total_cost: string | null;
-  items: BatchInfo[];
+  items: EntryBatch[];
 };
 export function Activity({
   refresh,
@@ -90,10 +91,11 @@ export function Activity({
     [loss, lossOnly] = useState(""),
     [recipe, pick] = useState(""),
     [q, search] = useState("");
+  const [purchaseOrder, orderPurchases] = useState("desc");
   const recipes = useList<{ id: number; name: string }>(
-    tab === 1 ? "/recipes" : "",
+    tab === 1 ? "/cookings/recipes" : "",
     { q },
-    0,
+    version,
     10,
   );
   const [reasons, store] = useState<{ id: number; name: string }[]>([]);
@@ -103,7 +105,11 @@ export function Activity({
         .then(store)
         .catch(() => store([]));
   }, [tab, version]);
-  const invalid = !!(from && to && to < from) || to > "9999-12-30";
+  const invalid =
+    (from !== "" && !isCalendarDate(from)) ||
+    (to !== "" && !isCalendarDate(to)) ||
+    (!!(from && to) && to < from) ||
+    to > "9999-12-30";
   const list = useList<Operation | Entry>(
     invalid ? "" : ["/entries", "/cookings", "/write-offs"][tab],
     {
@@ -111,6 +117,7 @@ export function Activity({
       date_to: to && !invalid ? nextDay(to) : "",
       user_id: user,
       kind: !tab ? "purchase" : "",
+      order: !tab ? purchaseOrder : "",
       cancelled: tab ? state : "",
       recipe_id: tab === 1 ? recipe : "",
       reason_id: tab === 2 ? reason : "",
@@ -198,6 +205,7 @@ export function Activity({
               pick("");
               search("");
               filter("");
+                orderPurchases("desc");
               set(undefined);
             }}
           >
@@ -207,6 +215,16 @@ export function Activity({
         {tab !== 1 && (
           <div className="extraFilters">
             <ProductSearch value={product} choose={set} />
+            {tab === 0 && (
+              <select
+                aria-label="Порядок покупок"
+                value={purchaseOrder}
+                onChange={(e) => orderPurchases(e.target.value)}
+              >
+                <option value="desc">Сначала новые</option>
+                <option value="asc">Сначала старые</option>
+              </select>
+            )}
           </div>
         )}
         {tab === 2 && (
@@ -397,7 +415,7 @@ function OperationDialog({
     if (busy) return;
     lock(true);
     try {
-      await request(path(e) + "/cancel");
+      await request<void>(path(e) + "/cancel", undefined, "POST");
       update("Операция отменена. Продукты возвращены в исходные партии.");
     } catch (err) {
       const problem = err as ApiError;

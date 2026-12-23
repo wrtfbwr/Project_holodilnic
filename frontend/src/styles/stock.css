@@ -72,6 +72,12 @@ dialog h2,
   overflow-wrap: anywhere;
 }
 @media (max-width: 620px) {
+  .stockTools {
+    flex-wrap: wrap;
+  }
+  .stockTools > label:first-child {
+    flex: 1 1 100%;
+  }
   .category {
     margin: 8px 0 0;
     width: 100%;

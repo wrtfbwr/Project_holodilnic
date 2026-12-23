@@ -80,20 +80,14 @@ function App({ profile, exit }: { profile: Profile; exit: () => void }) {
     say(text || (saved ? "Изменения сохранены" : ""));
     bump((v) => v + 1);
   }
-  const [expired, expiredCount] = useState(0);
+  const [expiry, setExpiry] = useState<{ total: number; as_of_date: string }>();
   React.useEffect(() => {
     let active = true;
     notify("Загрузка…");
-    Promise.all([
-      request<Category[]>("/categories"),
-      request<{ total: number }>(
-        "/fridge/products?expiry_status=expired&limit=1",
-      ),
-    ])
-      .then(([c, r]) => {
+    request<Category[]>("/categories")
+      .then((categories) => {
         if (active) {
-          setCategories(c);
-          expiredCount(r.total);
+          setCategories(categories);
           notify("");
         }
       })
@@ -102,6 +96,37 @@ function App({ profile, exit }: { profile: Profile; exit: () => void }) {
       });
     return () => {
       active = false;
+    };
+  }, [version]);
+  React.useEffect(() => {
+    let active = true;
+    let pending = false;
+    const controller = new AbortController();
+    async function checkExpiry() {
+      if (document.hidden || pending) return;
+      pending = true;
+      try {
+        const summary = await request<{ total: number; as_of_date: string }>(
+          "/fridge/products?expiry_status=expired&limit=1",
+          undefined,
+          "GET",
+          controller.signal,
+        );
+        if (active) setExpiry(summary);
+      } catch {
+        // Keep the last known warning during a temporary connection failure.
+      } finally {
+        pending = false;
+      }
+    }
+    void checkExpiry();
+    const timer = window.setInterval(checkExpiry, 60_000);
+    document.addEventListener("visibilitychange", checkExpiry);
+    return () => {
+      active = false;
+      controller.abort();
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", checkExpiry);
     };
   }, [version]);
   async function show(productId?: number) {
@@ -232,7 +257,12 @@ function App({ profile, exit }: { profile: Profile; exit: () => void }) {
               disabled={busy}
               style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
             >
-              <Stock version={version} categories={categories} show={show} />
+              <Stock
+                version={version}
+                asOfDate={expiry?.as_of_date}
+                categories={categories}
+                show={show}
+              />
             </fieldset>
           )}
           <aside>
@@ -265,13 +295,13 @@ function App({ profile, exit }: { profile: Profile; exit: () => void }) {
                 </button>
               </div>
             )}
-            {!message && expired > 0 && (
-              <div className="alert">
+            {!message && expiry && expiry.total > 0 && (
+              <div className="alert" role="status">
                 <strong>
                   <CircleAlert />
                   Срок годности истёк
                 </strong>
-                Продуктов с просрочкой · {expired}
+                Продуктов с просрочкой · {expiry.total}
                 {
                   <button disabled={busy} onClick={() => show()}>
                     Списать просроченное <ArrowRight />
