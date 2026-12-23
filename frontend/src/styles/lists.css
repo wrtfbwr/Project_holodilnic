@@ -1,0 +1,135 @@
+.listPager,
+.extraFilters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0;
+}
+.listPager {
+  justify-content: space-between;
+  font-size: 12px;
+}
+.listPager button,
+.chosen,
+.extraFilters select,
+.extraFilters input {
+  background: #f1f5ee;
+  padding: 9px;
+  border-radius: 10px;
+  margin: 0;
+  width: auto;
+  max-width: 100%;
+}
+.listPager button:disabled {
+  opacity: 0.45;
+}
+.lookup {
+  min-width: 0;
+}
+.lookup > div {
+  background: white;
+  border: 1px solid #dde7db;
+  border-radius: 12px;
+  padding: 8px;
+  max-height: 240px;
+  overflow: auto;
+}
+.lookup > div > button {
+  padding: 7px;
+  text-align: left;
+}
+.lookup > div > button:hover {
+  background: #edf5dd;
+}
+.recipeLine:has(.lookup > div) {
+  display: flex;
+  flex-wrap: wrap;
+}
+.recipeLine .lookup:has(> div) {
+  width: 100%;
+}
+.recipeLine .chosen {
+  overflow-wrap: anywhere;
+}
+.reportRows section {
+  padding: 13px 0;
+  border-bottom: 1px solid #e6ebe2;
+  gap: 12px;
+}
+.reportRows b {
+  flex-wrap: wrap;
+}
+.reportRows {
+  grid-column: 1/-1;
+}
+.reportRows sub {
+  font-size: 13px;
+}
+.costNote {
+  padding: 14px;
+  background: #edf5dd;
+  border-radius: 13px;
+  line-height: 1.6;
+}
+.extraFilters label {
+  flex: none;
+}
+.extraFilters .lookup input {
+  border: 1px solid #dfe7df;
+}
+@media (max-width: 620px) {
+  .listPager {
+    gap: 4px;
+  }
+  .extraFilters {
+    gap: 6px;
+  }
+  .extraFilters label {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+}
+.operation .eventRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 18px;
+  gap: 8px;
+}
+.operation .eventRow div,
+.operation .eventRow span:first-of-type {
+  max-width: 100%;
+}
+article button.row {
+  min-height: 78px;
+  height: auto;
+  padding: 9px 0;
+}
+.row div.pill {
+  white-space: normal;
+  width: fit-content;
+  margin: 3px 0;
+}
+.tools .sorting {
+  max-width: 42%;
+}
+.tools .sorting select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+main > fieldset {
+  min-width: 0;
+}
+main fieldset article {
+  margin: 0;
+}
+@media (max-width: 620px) {
+  .period label {
+    min-width: 120px;
+  }
+  .operation .eventRow span {
+    max-width: none;
+  }
+  .extraFilters .lookup {
+    width: 100%;
+  }
+}

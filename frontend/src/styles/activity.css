@@ -1,0 +1,132 @@
+.activity article {
+  grid-column: 1/-1;
+  padding-bottom: 24px;
+}
+.activity .filters {
+  margin-top: 0;
+}
+.period {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  align-items: end;
+  background: #f6f8f2;
+  padding: 16px;
+  border-radius: 16px;
+}
+.period label {
+  display: block;
+  flex: 1;
+  min-width: 145px;
+  font-size: 12px;
+}
+.period select,
+.period input {
+  width: 100%;
+  margin: 5px 0 0;
+  background: white;
+  font-size: 14px;
+  padding: 10px;
+  border: 1px solid #dfe7df;
+  border-radius: 10px;
+  height: 42px;
+}
+.period button {
+  height: 42px;
+}
+.activity h3 {
+  margin: 28px 0 8px;
+  font-size: 14px;
+  color: #577468;
+}
+.eventRow,
+.operation section {
+  width: 100%;
+  border-top: 1px solid #e8eee8;
+  padding: 14px 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.eventRow {
+  text-align: left;
+  justify-content: flex-start;
+}
+.eventRow:hover {
+  background: #f7faf4;
+}
+.eventRow i {
+  background: #e5efcc;
+  flex: none;
+}
+.eventRow span:first-of-type {
+  margin-left: auto;
+  text-align: right;
+  max-width: 28%;
+}
+.eventRow div {
+  max-width: 54%;
+}
+.eventRow sub {
+  line-height: 1.55;
+}
+.activity [role="status"] {
+  background: #e5efcc;
+  border-radius: 14px;
+  padding: 16px;
+  margin: 18px 0;
+}
+.operation h2 {
+  margin: 14px 0;
+}
+.operation {
+  overflow-wrap: anywhere;
+}
+.operation b {
+  white-space: nowrap;
+}
+.next {
+  margin: 18px auto 0;
+}
+.operation [role="alert"],
+.activity [role="alert"] {
+  color: #a33b21;
+}
+@media (max-width: 620px) {
+  .period {
+    padding: 10px;
+    gap: 8px;
+  }
+  .period label {
+    min-width: 115px;
+    max-width: 100%;
+  }
+  .period input,
+  .period select {
+    padding: 5px;
+    font-size: 12px;
+  }
+  .eventRow {
+    display: grid;
+    grid-template-columns: 30px minmax(0, 1fr) minmax(0, 29%) 14px;
+    gap: 5px;
+    font-size: 12px;
+  }
+  .eventRow div,
+  .eventRow span:first-of-type {
+    max-width: 100%;
+  }
+  .eventRow i {
+    width: 28px;
+    height: 32px;
+  }
+  .eventRow .pill {
+    grid-area: 2/2;
+    white-space: normal;
+  }
+  .eventRow > svg {
+    grid-area: 1/4;
+  }
+  .activity > section {
+    flex-wrap: wrap;
+  }
+}
