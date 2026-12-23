@@ -1,7 +1,10 @@
 import os
+from collections import OrderedDict
 from dataclasses import dataclass
 from hashlib import sha256
 from secrets import token_urlsafe
+from threading import Lock
+from time import monotonic
 from typing import Annotated
 from urllib.parse import urlsplit
 
@@ -10,8 +13,9 @@ from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import APIRouter, Depends, Request, Response, Security
 from fastapi.security import APIKeyCookie
 from psycopg import Error
-from psycopg.errors import UniqueViolation
+from psycopg.errors import CheckViolation, UniqueViolation
 from pydantic import (
+    AfterValidator,
     BaseModel,
     BeforeValidator,
     Field,
@@ -25,8 +29,38 @@ from app.errors import ApiError, ErrorBody, ValidationErrorBody
 
 SESSION_COOKIE = "foodstock_session"
 SESSION_SECONDS = 8 * 60 * 60
+LOGIN_ATTEMPT_LIMIT = 5
+LOGIN_WINDOW_SECONDS = 60
+LOGIN_WINDOW_CAPACITY = 1024
 password_hasher = PasswordHasher()
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+class LoginRateLimiter:
+    def __init__(self) -> None:
+        self.windows: OrderedDict[tuple[str, str], tuple[float, int]] = OrderedDict()
+        self.lock = Lock()
+
+    def reserve(self, client: str, login: str) -> None:
+        key = (client, login)
+        with self.lock:
+            now = monotonic()
+            while self.windows:
+                expires_at, _ = next(iter(self.windows.values()))
+                if expires_at > now:
+                    break
+                self.windows.popitem(last=False)
+
+            expires_at, attempts = self.windows.get(key, (now + LOGIN_WINDOW_SECONDS, 0))
+            if attempts >= LOGIN_ATTEMPT_LIMIT:
+                raise ApiError(429, "too_many_login_attempts", "Попробуйте войти через минуту")
+            if key not in self.windows and len(self.windows) >= LOGIN_WINDOW_CAPACITY:
+                self.windows.popitem(last=False)
+            self.windows[key] = (expires_at, attempts + 1)
+
+    def clear(self, client: str, login: str) -> None:
+        with self.lock:
+            self.windows.pop((client, login), None)
 
 
 @dataclass(frozen=True)
@@ -34,6 +68,7 @@ class AuthSettings:
     origin: str
     secure_cookie: bool
     dummy_password_hash: str
+    login_limiter: LoginRateLimiter
 
 
 def load_auth_settings() -> AuthSettings:
@@ -61,6 +96,7 @@ def load_auth_settings() -> AuthSettings:
         origin=origin,
         secure_cookie=url.scheme == "https",
         dummy_password_hash=password_hasher.hash(token_urlsafe(32)),
+        login_limiter=LoginRateLimiter(),
     )
 
 
@@ -68,8 +104,17 @@ def trim_spaces(value: object) -> object:
     return value.strip(" ") if isinstance(value, str) else value
 
 
+def validate_account_text(value: str) -> str:
+    if not value.strip():
+        raise ValueError("Укажите хотя бы один непробельный символ")
+    return value
+
+
 AccountText = Annotated[
-    str, BeforeValidator(trim_spaces), StringConstraints(min_length=1, pattern=r"^[^\x00]+$")
+    str,
+    BeforeValidator(trim_spaces),
+    StringConstraints(min_length=1, pattern=r"^[^\x00]+$"),
+    AfterValidator(validate_account_text),
 ]
 
 
@@ -146,6 +191,19 @@ def register(body: RegisterRequest, pool: Pool) -> Profile:
         if error.diag.constraint_name != "users_login_key":
             raise
         raise ApiError(409, "login_taken", "Логин уже занят") from error
+    except CheckViolation as error:
+        field = {
+            "users_login_check": "login",
+            "users_display_name_check": "display_name",
+        }.get(error.diag.constraint_name)
+        if field is None:
+            raise
+        raise ApiError(
+            422,
+            "validation_error",
+            "Проверьте введённые данные",
+            fields={field: "Укажите хотя бы один непробельный символ"},
+        ) from error
     except Error as error:
         if error.sqlstate != "FS422":
             raise
@@ -162,11 +220,15 @@ def register(body: RegisterRequest, pool: Pool) -> Profile:
 @router.post(
     "/login",
     dependencies=[Depends(require_same_origin)],
-    responses={**POST_ERRORS, 401: {"model": ErrorBody}},
+    responses={**POST_ERRORS, 401: {"model": ErrorBody}, 429: {"model": ErrorBody}},
 )
 def login(
     body: LoginRequest, request: Request, response: Response, pool: Pool
 ) -> Profile:
+    settings: AuthSettings = request.app.state.auth
+    client = request.client.host if request.client else ""
+    settings.login_limiter.reserve(client, body.login)
+
     with pool.connection() as conn:
         user = conn.execute(
             """
@@ -177,7 +239,6 @@ def login(
             (body.login,),
         ).fetchone()
 
-    settings: AuthSettings = request.app.state.auth
     password_hash = user[1] if user else settings.dummy_password_hash
     try:
         password_hasher.verify(password_hash, body.password.get_secret_value())
@@ -186,6 +247,7 @@ def login(
     if user is None:
         raise ApiError(401, "invalid_credentials", "Неверный логин или пароль")
     user_id, _, display_name = user
+    settings.login_limiter.clear(client, body.login)
 
     token = token_urlsafe(32)
     cookie = request.cookies.get(SESSION_COOKIE)
