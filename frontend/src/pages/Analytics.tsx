@@ -17,8 +17,13 @@ type Spending = {
   spent: string;
 };
 type Data = { rows: Line[]; spent: number };
-async function reports(params: string, monthly: boolean): Promise<Data> {
+async function reports(
+  params: string,
+  monthly: boolean,
+  signal: AbortSignal,
+): Promise<Data> {
   const rows: Line[] = [];
+  let expected: number | undefined;
   for (;;) {
     const page = await request<{
       items: Spending[];
@@ -29,7 +34,17 @@ async function reports(params: string, monthly: boolean): Promise<Data> {
         params +
         "&limit=100&offset=" +
         rows.length,
+      undefined,
+      "GET",
+      signal,
     );
+    if (page.total > 2000)
+      throw Error(
+        "Для графика доступно до 2 000 строк. Сократите период или выберите категорию.",
+      );
+    if (expected !== undefined && expected !== page.total)
+      throw Error("Отчёт изменился. Обновите данные.");
+    expected = page.total;
     rows.push(
       ...page.items.map((i) => ({
         day: monthly ? i.month : i.day,
@@ -87,14 +102,21 @@ export function Analytics({ userId }: { userId: number }) {
     });
     if (mine) params.set("user_id", String(userId));
     if (category) params.set("category_id", category);
-    reports(params.toString(), monthly)
-      .then((d) => {
-        if (active) set(d);
-      })
-      .catch((e) => {
-        if (active) fail(e.message);
-      });
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () =>
+        reports(params.toString(), monthly, controller.signal)
+          .then((d) => {
+            if (active) set(d);
+          })
+          .catch((e) => {
+            if (active) fail(e.message);
+          }),
+      200,
+    );
     return () => {
+      clearTimeout(timer);
+      controller.abort();
       active = false;
     };
   }, [from, to, mine, userId, version, valid, tab, monthly, category]);
@@ -211,7 +233,7 @@ export function Analytics({ userId }: { userId: number }) {
           version={version}
         />
       ) : error ? (
-        <p role="alert">{error} · Попробуйте обновить данные.</p>
+        <p role="alert">{error} · Проверьте фильтры и повторите загрузку.</p>
       ) : !data ? (
         <p role="status">Загружаем расходы…</p>
       ) : (
@@ -348,6 +370,7 @@ function Charts({
 }
 
 type ReportRow = {
+  product_id: number;
   day: string;
   display_name: string;
   product_name: string;
@@ -408,11 +431,33 @@ function ProductsReport({
           <>
             {tab === 2 && (
               <p className="costNote">
-                Известная стоимость потерь ·{" "}
+                За весь период · Известная стоимость потерь ·{" "}
                 {money(list.data!.total_known_loss!)} · Без цены ·{" "}
                 {list.data!.total_unknown_lines} поз.
               </p>
             )}
+            {tab === 1 ? (
+              product ? (
+                <DailyUsage
+                  key={[from, to, user, product.id, version].join("/")}
+                  from={from}
+                  to={to}
+                  product={product}
+                  user={user}
+                  rows={list.items}
+                  total={list.total}
+                />
+              ) : (
+                <p>Выберите продукт, чтобы увидеть его потребление по дням.</p>
+              )
+            ) : (
+              <Comparison
+                rows={list.items}
+                ranking={tab === 3}
+                partial={list.total > list.items.length}
+              />
+            )}
+            <h3>Подробности</h3>
             {list.items.map((r, i) => (
               <section key={i}>
                 <div>
@@ -446,5 +491,187 @@ function ProductsReport({
           </>
         ))}
     </article>
+  );
+}
+
+function Comparison({
+  rows,
+  ranking,
+  partial,
+}: {
+  rows: ReportRow[];
+  ranking: boolean;
+  partial: boolean;
+}) {
+  const points = ranking
+    ? rows.map((r) => ({
+        name: "№" + r.popularity_rank + " · " + r.product_name,
+        value: r.events,
+        detail: r.events + " соб. · " + r.used_qty + " " + r.unit,
+      }))
+    : losses(rows);
+  const max = Math.max(...points.map((p) => p.value));
+  return (
+    <div className="comparison">
+      <h2>
+        {ranking
+          ? "Число событий употребления"
+          : "Известная стоимость потерь, ₽"}
+      </h2>
+      <p>
+        {partial ? "Сравнение по текущей странице" : "За весь выбранный период"}
+        {ranking
+          ? " · Места по всему отчёту"
+          : " · Без позиций с неизвестной ценой"}
+      </p>
+      {points.map((p, i) => (
+        <div className="compareLine" key={i}>
+          <div>
+            <span>{p.name}</span>
+            <strong>{p.detail}</strong>
+          </div>
+          {p.value > 0 && (
+            <div className="track">
+              <div style={{ width: (100 * p.value) / max + "%" }} />
+            </div>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+function losses(rows: ReportRow[]) {
+  const byProduct = new Map<
+    number,
+    { name: string; value: number; unknown: number }
+  >();
+  for (const r of rows) {
+    const item = byProduct.get(r.product_id) ?? {
+      name: r.product_name,
+      value: 0,
+      unknown: 0,
+    };
+    item.value += Math.round(Number(r.known_loss) * 100);
+    item.unknown += r.unknown_lines;
+    byProduct.set(r.product_id, item);
+  }
+  return [...byProduct.values()]
+    .sort((a, b) => b.value - a.value)
+    .map(({ name, value, unknown }) => ({
+      name,
+      value,
+      detail: unknown
+        ? (value ? money(value / 100) + " · " : "") +
+          "Без цены: " +
+          unknown +
+          " поз."
+        : money(value / 100),
+    }));
+}
+function DailyUsage({
+  rows,
+  total,
+  product,
+  user,
+  from,
+  to,
+}: {
+  rows: ReportRow[];
+  total: number;
+  product: Product;
+  user?: number;
+  from: string;
+  to: string;
+}) {
+  const days = (Date.parse(to) - Date.parse(from)) / 86400000;
+  const [all, set] = useState<ReportRow[]>();
+  const [error, fail] = useState("");
+  const [picked, pick] = useState("");
+  const partial = total > rows.length;
+  useEffect(() => {
+    if (!partial || days > 366 || total > 366) return;
+    let active = true;
+    const controller = new AbortController();
+    async function load() {
+      const params = new URLSearchParams({
+        date_from: from,
+        date_to: to,
+        product_id: String(product.id),
+      });
+      if (user) params.set("user_id", String(user));
+      const points: ReportRow[] = [];
+      for (let offset = 0; offset < total; offset += 100) {
+        const page = await request<{ items: ReportRow[]; total: number }>(
+          "/reports/consumption?" + params + "&limit=100&offset=" + offset,
+          undefined,
+          "GET",
+          controller.signal,
+        );
+        if (!active) return;
+        if (
+          page.total !== total ||
+          page.items.length !== Math.min(total - offset, 100)
+        )
+          throw Error("Отчёт изменился. Обновите данные.");
+        points.push(...page.items);
+      }
+      set(points);
+    }
+    load().catch((e) => {
+      if (active) fail(e.message);
+    });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [from, to, user, product.id, partial, total, days]);
+  if (days > 366 || total > 366)
+    return (
+      <p>
+        Для дневного графика выберите период до 366 дней. Список доступен за
+        весь период.
+      </p>
+    );
+  if (error) return <p role="alert">{error} Нажмите «Обновить».</p>;
+  const data = partial ? all : rows;
+  if (!data) return <p role="status">Загружаем график за весь период…</p>;
+  const amounts = new Map(data.map((r) => [r.day, Number(r.used_qty)]));
+  const peak = Math.max(...amounts.values(), 0);
+  const dates = Array.from({ length: days }, (_, i) => shift(from, i));
+  const dateLabel = (day: string) => day.split("-").reverse().join(".");
+  const label = (day: string) =>
+    dateLabel(day) + " · " + (amounts.get(day) ?? 0) + " " + product.unit;
+  return (
+    <div className="comparison">
+      <h2>
+        {product.name} · Потребление по дням, {product.unit}
+      </h2>
+      <p aria-live="polite">
+        {picked
+          ? label(picked)
+          : "За весь период · Максимум за день " + peak + " " + product.unit}
+      </p>
+      <div className="dailyScroll">
+        <div className="dailyPlot" style={{ minWidth: days * 23 }}>
+          {dates.map((d, i) => {
+            const amount = amounts.get(d) ?? 0;
+            return (
+              <button
+                key={d}
+                title={label(d)}
+                aria-label={label(d)}
+                aria-pressed={picked === d}
+                onClick={() => pick(d === picked ? "" : d)}
+              >
+                <span
+                  style={{ height: peak ? (amount / peak) * 100 + "%" : 0 }}
+                />
+                {i % 3 === 0 && <small>{dateLabel(d).slice(0, 5)}</small>}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
   );
 }

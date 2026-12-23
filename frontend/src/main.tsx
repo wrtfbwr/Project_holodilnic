@@ -10,7 +10,7 @@ import {
   CircleAlert,
   X,
 } from "lucide-react";
-import art from "./assets/burrito.png";
+import art from "./assets/burrito.webp";
 import "@fontsource/manrope/latin-700.css";
 import "@fontsource/manrope/cyrillic-700.css";
 import "@fontsource/manrope/cyrillic-800.css";

@@ -11,7 +11,7 @@ export function Brand() {
 import React, { useEffect, useState } from "react";
 import { Eye, EyeOff, LogOut, ArrowRight, ChevronDown } from "lucide-react";
 import { ApiError, Profile, register, login, logout, me } from "../api/api";
-import art from "../assets/burrito.png";
+import art from "../assets/burrito.webp";
 import "../styles/session.css";
 
 export function Account({

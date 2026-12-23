@@ -60,9 +60,15 @@ export function useList<T>(
     let active = true;
     if (position.key !== key) move({ key, offset: 0 });
     if (!path) return;
+    const controller = new AbortController();
     const timer = setTimeout(
       () =>
-        request<NonNullable<typeof result>>(url)
+        request<NonNullable<typeof result>>(
+          url,
+          undefined,
+          "GET",
+          controller.signal,
+        )
           .then((r) => {
             if (!active) return;
             if (offset && offset >= r.total) {
@@ -85,6 +91,7 @@ export function useList<T>(
     return () => {
       active = false;
       clearTimeout(timer);
+      controller.abort();
     };
   }, [token]);
   const data = loaded === token ? result : undefined;

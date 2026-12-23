@@ -154,3 +154,74 @@
     font-size: 18px;
   }
 }
+.comparison {
+  margin: 22px 0 28px;
+  overflow-wrap: anywhere;
+}
+.comparison p {
+  color: #486358;
+  font-size: 13px;
+}
+.compareLine {
+  margin: 14px 0;
+}
+.compareLine > div:first-child {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+}
+.compareLine strong {
+  display: block;
+}
+.track {
+  margin-top: 7px;
+  background: #eef3eb;
+  border-radius: 8px;
+}
+.track div {
+  height: 9px;
+  background: #32745d;
+  border-radius: 8px;
+}
+.dailyScroll {
+  overflow-x: auto;
+  padding: 5px 0;
+}
+.dailyPlot {
+  height: 160px;
+  margin-bottom: 32px;
+  display: flex;
+  border-bottom: 1px solid #b7c8bc;
+  background: repeating-linear-gradient(
+    to top,
+    #edf0e9 0 1px,
+    transparent 1px 25%
+  );
+}
+.dailyPlot button {
+  flex: 1;
+  align-items: end;
+  position: relative;
+  min-width: 0;
+}
+.dailyPlot span {
+  width: 75%;
+  max-width: 70px;
+  background: #24705a;
+  border-radius: 5px 5px 0 0;
+}
+.dailyPlot button:is(:hover, [aria-pressed="true"]) {
+  background: #edf5dd;
+}
+.dailyPlot small {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  letter-spacing: 0;
+  font-size: 10px;
+}
+.dailyPlot button:last-child small {
+  left: auto;
+  right: 0;
+}

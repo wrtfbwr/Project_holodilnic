@@ -83,7 +83,7 @@ export function Activity({
     [version, reload] = useState(0),
     [notice, say] = useState("");
   const [selected, select] = useState<Operation | null>(null),
-    [entry, show] = useState<Entry>(),
+    [entry, setEntry] = useState<Entry>(),
     [batch, edit] = useState(0),
     [busy, lock] = useState(false);
   const [reason, why] = useState(""),
@@ -119,18 +119,13 @@ export function Activity({
     },
     version,
   );
-  const [people, remember] = useState<Record<string, string>>({});
-  useEffect(() => {
-    if (list.data)
-      remember((prev) => ({
-        ...prev,
-        ...Object.fromEntries(list.items.map((e) => [e.user_id, name(e)])),
-      }));
-  }, [list.data]);
+  function show(next?: Entry) {
+    edit(0);
+    setEntry(next);
+  }
   function sync(msg: string) {
     select(null);
     show(undefined);
-    edit(0);
     reload((v) => v + 1);
     say(msg);
     refresh();
@@ -181,13 +176,6 @@ export function Activity({
             <select value={user} onChange={(e) => filter(e.target.value)}>
               <option value="">Все участники</option>
               <option value={userId}>Только я</option>
-              {Object.entries(people)
-                .filter(([id]) => +id !== userId)
-                .map(([id, n]) => (
-                  <option key={id} value={id}>
-                    {n} · №{id}
-                  </option>
-                ))}
             </select>
           </label>
           {!!tab && (
@@ -351,6 +339,7 @@ export function Activity({
           <h2>Покупка №{entry.entry_id}</h2>
           {batch ? (
             <Editor
+              key={batch}
               id={batch}
               back={() => edit(0)}
               busy={busy}

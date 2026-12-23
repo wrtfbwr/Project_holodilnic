@@ -36,9 +36,11 @@ export async function request<T>(
   path: string,
   body?: unknown,
   method = "POST",
+  signal?: AbortSignal,
 ): Promise<T> {
   const res = await fetch(path, {
     credentials: "include",
+    signal,
     ...(path === "/auth/logout" || path.endsWith("/cancel")
       ? { method: "POST" }
       : body
@@ -50,7 +52,8 @@ export async function request<T>(
         : method === "DELETE"
           ? { method }
           : {}),
-  }).catch(() => {
+  }).catch((error) => {
+    if (signal?.aborted) throw error;
     throw new ApiError(
       "Нет связи с сервером. Проверьте подключение и повторите попытку.",
     );
