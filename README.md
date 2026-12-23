@@ -15,7 +15,15 @@ FOODSTOCK_APP_PASSWORD=<пароль роли foodstock_app>
 docker compose --env-file .env.compose up --build --wait
 ```
 
-При первом запуске на пустом томе PostgreSQL применяет пакет 012 и миграцию сессий. [Swagger](http://127.0.0.1:8000/docs) доступен локально. Если порт занят, задайте `FOODSTOCK_API_PORT` и соответствующий `APP_ORIGIN`, например `http://127.0.0.1:18000`.
+При первом запуске на пустом томе PostgreSQL применяет пакет 012 и миграции из `migrations/`. [Swagger](http://127.0.0.1:8000/docs) доступен локально. Если порт занят, задайте `FOODSTOCK_API_PORT` и соответствующий `APP_ORIGIN`, например `http://127.0.0.1:18000`.
+
+Если база уже установлена с миграцией сессий, примените новую миграцию перед обновлением API.
+
+```sh
+docker compose --env-file .env.compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d foodstock -f /foodstock/migrations/002_monthly_spending.sql
+```
+
+Месячный отчёт использует `monthly_spending`, которое обновляется при запуске API и затем примерно раз в минуту. Дневной отчёт показывает текущие расходы.
 
 Остановка с сохранением данных.
 
