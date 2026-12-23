@@ -1,5 +1,15 @@
-import React, { useEffect, useState } from "react";
 import {
+  Costs,
+  costs,
+  money,
+  useList,
+  ProductSearch,
+  nextDay,
+} from "../components/Lists";
+import { Editor } from "../components/Batches";
+import { useEffect, useState } from "react";
+import {
+  ShoppingBasket,
   ChefHat,
   PackageMinus,
   ChevronRight,
@@ -7,11 +17,12 @@ import {
   X,
   RefreshCw,
 } from "lucide-react";
-import { pages, request, ApiError } from "../api/api";
+import { Product, BatchInfo, request, ApiError } from "../api/api";
 import "../styles/activity.css";
 
 type User = { user_id: number; display_name: string | null };
-type EventBase = User & { cancelled_at: string | null; can_cancel: boolean };
+type EventBase = User &
+  Costs & { cancelled_at: string | null; can_cancel: boolean };
 type Cooking = EventBase & {
   cooking_id: number;
   recipe_name: string;
@@ -19,6 +30,7 @@ type Cooking = EventBase & {
   cooked_at: string;
 };
 type WriteOff = EventBase & {
+  is_loss: boolean;
   write_off_id: number;
   created_at: string;
   reason_name: string;
@@ -48,102 +60,98 @@ const clock = (stamp: string) =>
 const format = (iso: string) => iso.split("-").reverse().join(".");
 const title = (e: Operation) =>
   isCook(e) ? e.recipe_name : e.items.map((x) => x.product_name).join(", ");
-const perPage = 15;
-export function Activity({ refresh }: { refresh: () => void }) {
-  const [events, setEvents] = useState<Operation[]>([]);
 
-  const [version, reload] = useState(0),
-    [loading, load] = useState(true),
-    [error, fail] = useState(""),
-    [notice, say] = useState("");
+type Entry = User & {
+  entry_id: number;
+  received_at: string;
+  total_cost: string | null;
+  items: BatchInfo[];
+};
+export function Activity({
+  refresh,
+  userId,
+}: {
+  refresh: () => void;
+  userId: number;
+}) {
   const [tab, choose] = useState(0),
-    [state, status] = useState(""),
-    [user, filter] = useState(""),
     [from, start] = useState(""),
-    [to, end] = useState("");
-  const [limit, more] = useState(perPage),
-    [selected, select] = useState<Operation | null>(null);
-
+    [to, end] = useState(""),
+    [user, filter] = useState(""),
+    [state, status] = useState(""),
+    [product, set] = useState<Product>(),
+    [version, reload] = useState(0),
+    [notice, say] = useState("");
+  const [selected, select] = useState<Operation | null>(null),
+    [entry, show] = useState<Entry>(),
+    [batch, edit] = useState(0),
+    [busy, lock] = useState(false);
+  const [reason, why] = useState(""),
+    [loss, lossOnly] = useState(""),
+    [recipe, pick] = useState(""),
+    [q, search] = useState("");
+  const recipes = useList<{ id: number; name: string }>(
+    tab === 1 ? "/recipes" : "",
+    { q },
+    0,
+    10,
+  );
+  const [reasons, store] = useState<{ id: number; name: string }[]>([]);
   useEffect(() => {
-    let active = true;
-    load(true);
-    fail("");
-    const get = async () => {
-      const [cook, write] = await Promise.all([
-        pages<Cooking>("/cookings"),
-        pages<WriteOff>("/write-offs"),
-      ]);
-      if (active)
-        setEvents(
-          [...cook.items, ...write.items].sort(
-            (a, b) => Date.parse(timestamp(b)) - Date.parse(timestamp(a)),
-          ),
-        );
-    };
-    get()
-      .catch((e) => {
-        if (active) fail(e.message);
-      })
-      .finally(() => {
-        if (active) load(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [version]);
-  const people = new Map(
-    events.map((e) => [String(e.user_id), name(e)] as const),
+    if (tab === 2)
+      request<typeof reasons>("/write-off-reasons")
+        .then(store)
+        .catch(() => store([]));
+  }, [tab, version]);
+  const invalid = !!(from && to && to < from) || to > "9999-12-30";
+  const list = useList<Operation | Entry>(
+    invalid ? "" : ["/entries", "/cookings", "/write-offs"][tab],
+    {
+      date_from: from,
+      date_to: to && !invalid ? nextDay(to) : "",
+      user_id: user,
+      kind: !tab ? "purchase" : "",
+      cancelled: tab ? state : "",
+      recipe_id: tab === 1 ? recipe : "",
+      reason_id: tab === 2 ? reason : "",
+      is_loss: tab === 2 ? loss : "",
+      product_id: tab !== 1 ? product?.id : undefined,
+    },
+    version,
   );
-  const match = (e: User, d: string) =>
-    (!user || user === String(e.user_id)) &&
-    (!from || d >= from) &&
-    (!to || d <= to);
-  const rows = events.filter(
-    (e) =>
-      match(e, day(timestamp(e))) &&
-      (!tab || (tab === 1 ? isCook(e) : !isCook(e))) &&
-      (!state || Boolean(e.cancelled_at) === (state === "cancelled")),
-  );
-
-  const count = rows.length;
-  function reset() {
-    start("");
-    end("");
-    status("");
-    filter("");
-    more(perPage);
-  }
-  function sync() {
+  const [people, remember] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (list.data)
+      remember((prev) => ({
+        ...prev,
+        ...Object.fromEntries(list.items.map((e) => [e.user_id, name(e)])),
+      }));
+  }, [list.data]);
+  function sync(msg: string) {
+    select(null);
+    show(undefined);
+    edit(0);
     reload((v) => v + 1);
+    say(msg);
     refresh();
   }
   return (
     <main className="activity">
       <section>
-        <div>
-          <h1>История</h1>Общий холодильник · Московское время
-        </div>
-        <button
-          className="primary"
-          disabled={loading}
-          onClick={() => {
-            say("");
-            sync();
-          }}
-        >
+        <h1>История</h1>
+        <button className="primary" onClick={() => sync("")}>
           <RefreshCw />
           Обновить
         </button>
       </section>
       <article>
         <div className="filters">
-          {["Все операции", "Приготовления", "Списания"].map((t, i) => (
+          {["Покупки", "Приготовления", "Списания"].map((t, i) => (
             <button
               key={i}
               className={tab === i ? "primary" : ""}
               onClick={() => {
                 choose(i);
-                more(perPage);
                 say("");
               }}
             >
@@ -151,7 +159,7 @@ export function Activity({ refresh }: { refresh: () => void }) {
             </button>
           ))}
         </div>
-        <div className="period" onChange={() => more(perPage)}>
+        <div className="period">
           <label>
             С
             <input
@@ -172,84 +180,213 @@ export function Activity({ refresh }: { refresh: () => void }) {
             Участник
             <select value={user} onChange={(e) => filter(e.target.value)}>
               <option value="">Все участники</option>
-              {Array.from(people, ([id, n]) => (
-                <option key={id} value={id}>
-                  {n}
+              <option value={userId}>Только я</option>
+              {Object.entries(people)
+                .filter(([id]) => +id !== userId)
+                .map(([id, n]) => (
+                  <option key={id} value={id}>
+                    {n} · №{id}
+                  </option>
+                ))}
+            </select>
+          </label>
+          {!!tab && (
+            <label>
+              Состояние
+              <select value={state} onChange={(e) => status(e.target.value)}>
+                <option value="">Все</option>
+                <option value="false">Действующие</option>
+                <option value="true">Отменённые</option>
+              </select>
+            </label>
+          )}
+          <button
+            onClick={() => {
+              start("");
+              end("");
+              status("");
+              why("");
+              lossOnly("");
+              pick("");
+              search("");
+              filter("");
+              set(undefined);
+            }}
+          >
+            Сбросить
+          </button>
+        </div>
+        {tab !== 1 && (
+          <div className="extraFilters">
+            <ProductSearch value={product} choose={set} />
+          </div>
+        )}
+        {tab === 2 && (
+          <div className="extraFilters">
+            <select
+              aria-label="Причина"
+              value={reason}
+              onChange={(e) => why(e.target.value)}
+            >
+              <option value="">Все причины</option>
+              {reasons.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
                 </option>
               ))}
             </select>
-          </label>
-
-          <label>
-            Состояние
-            <select value={state} onChange={(e) => status(e.target.value)}>
-              <option value="">Все</option>
-              <option value="active">Действующие</option>
-              <option value="cancelled">Отменённые</option>
+            <select
+              aria-label="Потери"
+              value={loss}
+              onChange={(e) => lossOnly(e.target.value)}
+            >
+              <option value="">Все списания</option>
+              <option value="true">Потери</option>
+              <option value="false">Употребление</option>
             </select>
-          </label>
-
-          <button onClick={reset}>Сбросить</button>
-        </div>
-        {notice && <p role="status">{notice}</p>}
-        {loading ? (
-          <p>Загрузка…</p>
-        ) : error ? (
-          <p role="alert">{error} · Повторите загрузку кнопкой «Обновить».</p>
-        ) : from && to && to < from ? (
-          <p role="alert">Конец периода раньше начала</p>
-        ) : !count ? (
-          <div className="empty">За выбранный период записей нет</div>
-        ) : (
-          <>
-            {rows.slice(0, limit).map((e, i) => {
-              const stamp = timestamp(e),
-                date = day(stamp);
-              return (
-                <React.Fragment key={path(e)}>
-                  {(!i || date !== day(timestamp(rows[i - 1]))) && (
-                    <h3>{format(date)}</h3>
-                  )}
-                  <button className="eventRow" onClick={() => select(e)}>
-                    <i>{isCook(e) ? <ChefHat /> : <PackageMinus />}</i>
-                    <div>
-                      {title(e)}
-                      <sub>
-                        {isCook(e)
-                          ? "Приготовление · " + e.servings + " порц."
-                          : "Списание · " + e.reason_name}
-                      </sub>
-                    </div>
-                    <span>
-                      {name(e)}
-                      <sub>{clock(stamp)}</sub>
-                    </span>
-                    {e.cancelled_at && (
-                      <span className="pill gray">Отменено</span>
-                    )}
-                    <ChevronRight />
-                  </button>
-                </React.Fragment>
-              );
-            })}
-            {limit < count && (
-              <button className="next" onClick={() => more(limit + perPage)}>
-                Показать ещё · {count - limit}
-              </button>
-            )}
-          </>
+          </div>
         )}
+        {tab === 1 && (
+          <div className="extraFilters">
+            <input
+              placeholder="Найти рецепт"
+              value={q}
+              onChange={(e) => {
+                search(e.target.value);
+                pick("");
+              }}
+            />
+            {recipes.pending || (
+              <select
+                aria-label="Рецепт"
+                value={recipe}
+                onChange={(e) => pick(e.target.value)}
+              >
+                <option value="">Все рецепты</option>
+                {recipes.items.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}
+                  </option>
+                ))}
+              </select>
+            )}
+            <div onClick={() => pick("")}>{recipes.pager}</div>
+          </div>
+        )}
+        {notice && <p role="status">{notice}</p>}
+        {invalid ? (
+          <p role="alert">Проверьте даты</p>
+        ) : (
+          list.pending ||
+          (!list.total ? (
+            <div className="empty">Нет операций</div>
+          ) : (
+            list.items.map((e) => {
+              const purchase = "entry_id" in e,
+                stamp = purchase ? e.received_at : timestamp(e);
+              return (
+                <button
+                  key={purchase ? e.entry_id : path(e)}
+                  className="eventRow"
+                  onClick={() => (purchase ? show(e) : select(e))}
+                >
+                  <i>
+                    {purchase ? (
+                      <ShoppingBasket />
+                    ) : isCook(e) ? (
+                      <ChefHat />
+                    ) : (
+                      <PackageMinus />
+                    )}
+                  </i>
+                  <div>
+                    {purchase ? "Покупка №" + e.entry_id : title(e)}
+                    <sub>
+                      {purchase
+                        ? money(e.total_cost)
+                        : isCook(e)
+                          ? e.servings + " порц."
+                          : e.reason_name}
+                    </sub>
+                  </div>
+                  <span>
+                    {name(e)}
+                    <sub>
+                      {format(day(stamp))} · {clock(stamp)}
+                    </sub>
+                  </span>
+                  {!purchase && e.cancelled_at && (
+                    <span className="pill gray">Отменено</span>
+                  )}
+                  <ChevronRight />
+                </button>
+              );
+            })
+          ))
+        )}
+        {list.pager}
       </article>
       {selected && (
         <OperationDialog
           event={selected}
           close={() => select(null)}
-          update={(message) => {
-            select(null);
-            say(message);
-            sync();
-          }}
+          update={sync}
         />
+      )}
+      {entry && (
+        <dialog
+          className="operation"
+          ref={(el) => {
+            if (el && !el.open) el.showModal();
+          }}
+          onCancel={(e) => (busy ? e.preventDefault() : show(undefined))}
+        >
+          <button
+            disabled={busy}
+            className="close"
+            onClick={() => show(undefined)}
+          >
+            <X />
+          </button>
+          <h2>Покупка №{entry.entry_id}</h2>
+          {batch ? (
+            <Editor
+              id={batch}
+              back={() => edit(0)}
+              busy={busy}
+              lock={lock}
+              done={(ok) => sync(ok ? "Изменения сохранены" : "")}
+            />
+          ) : (
+            <>
+              <p>
+                {name(entry)} · {format(day(entry.received_at))} ·{" "}
+                {clock(entry.received_at)} МСК
+              </p>
+              {entry.items.map((i) => (
+                <button
+                  key={i.batch_id}
+                  className="eventRow"
+                  onClick={() => edit(i.batch_id)}
+                >
+                  <div>
+                    {i.product_name} · {Number(i.initial_qty)} {i.unit}
+                    <sub>
+                      {i.expires_on
+                        ? "До " + format(i.expires_on)
+                        : "Срок неизвестен"}
+                    </sub>
+                  </div>
+                  <span>{money(i.total_cost)}</span>
+                  <ChevronRight />
+                </button>
+              ))}
+              <section>
+                Итого<b>{money(entry.total_cost)}</b>
+              </section>
+            </>
+          )}
+        </dialog>
       )}
     </main>
   );
@@ -323,6 +460,11 @@ function OperationDialog({
           ))}
           {e.comment && <p>{e.comment}</p>}
         </>
+      )}
+      {!e.cancelled_at && (
+        <p className="costNote">
+          {costs(e, isCook(e) ? "cook" : e.is_loss ? "loss" : "use")}
+        </p>
       )}
       {e.cancelled_at ? (
         <p>

@@ -1,10 +1,10 @@
+import { useList } from "./Lists";
 import { useState } from "react";
 import { Plus, Trash2, Search, Check } from "lucide-react";
 import {
   Product,
   Category,
   ApiError,
-  normalize,
   purchase,
   createProduct,
 } from "../api/api";
@@ -43,18 +43,11 @@ export function Purchase({
     [unit, measure] = useState("г"),
     [creating, create] = useState(false);
   const [errors, report] = useState<Record<string, string>>({});
-  const matches = products
-    .filter(
-      (p) =>
-        (!category || p.category_id === category) &&
-        normalize(p.name).includes(normalize(query)),
-    )
-    .sort(
-      (a, b) =>
-        Number(normalize(b.name).startsWith(normalize(query))) -
-          Number(normalize(a.name).startsWith(normalize(query))) ||
-        a.name.localeCompare(b.name, "ru"),
-    );
+  const list = useList<Product>(
+    index !== null && !creating ? "/products" : "",
+    { q: query.trim(), category_id: category || undefined },
+  );
+  const matches = list.items;
   const patch = (i: number, values: Partial<ReturnType<typeof blank>>) => {
     setLines(lines.map((l, j) => (j === i ? { ...l, ...values } : l)));
     report({});
@@ -100,7 +93,10 @@ export function Purchase({
       return;
     }
     if (index !== null) {
-      if (matches.length === 1) choose(matches[0].id);
+      if (list.total === 1) {
+        created(matches[0]);
+        choose(matches[0].id);
+      }
       return;
     }
     const issues: Record<string, string> = {};
@@ -170,7 +166,7 @@ export function Purchase({
             <strong>
               {creating
                 ? "Новая карточка продукта"
-                : "Каталог продуктов · " + matches.length}
+                : "Каталог продуктов · " + list.total}
             </strong>
             <label>
               <Search />
@@ -205,7 +201,10 @@ export function Purchase({
                     <button
                       type="button"
                       key={p.id}
-                      onClick={() => choose(p.id)}
+                      onClick={() => {
+                        created(p);
+                        choose(p.id);
+                      }}
                     >
                       <div>
                         {p.name}
@@ -216,7 +215,9 @@ export function Purchase({
                       {p.unit}
                     </button>
                   ))}
-                  {!matches.length && <p>Ничего не найдено</p>}
+                  {list.pending ||
+                    (!matches.length && <p>Ничего не найдено</p>)}
+                  {list.pager}
                 </div>
                 <button
                   type="button"

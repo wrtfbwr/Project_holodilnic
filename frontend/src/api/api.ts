@@ -65,9 +65,11 @@ export async function request<T>(
     );
   if (!res.ok)
     throw new ApiError(
-      res.status === 401
-        ? "Войдите в аккаунт для продолжения"
-        : json?.message || "Ошибка сервера " + res.status,
+      res.status === 429
+        ? "Слишком много попыток. Попробуйте войти позже."
+        : res.status === 401
+          ? "Войдите в аккаунт для продолжения"
+          : json?.message || "Ошибка сервера " + res.status,
       json?.fields,
       res.status,
     );
@@ -87,15 +89,6 @@ export async function pages<T>(path: string) {
     if (!page.items.length) throw new Error("Не удалось загрузить все записи");
   }
 }
-export const normalize = (text: string) =>
-  text.trim().toLowerCase().replaceAll("ё", "е").replace(/\s+/g, " ");
-export async function catalog() {
-  const [list, categories] = await Promise.all([
-    pages<Product>("/products"),
-    request<Category[]>("/categories"),
-  ]);
-  return { products: list.items, categories };
-}
 export async function createProduct(input: Omit<Product, "id">) {
   return request<Product>("/products", input);
 }
@@ -105,7 +98,7 @@ export async function purchase(items: Item[]) {
     items,
   });
 }
-export const fridge = () => pages<Batch>("/fridge");
+
 export type Profile = { id: number; display_name: string };
 type Credentials = { login: string; password: string };
 export const register = (input: Credentials & { display_name: string }) =>
@@ -154,7 +147,12 @@ export const writeOff = (
   }[],
   comment: string,
 ) =>
-  request<{ write_off_id: number }>("/write-offs", {
+  request<{
+    write_off_id: number;
+    total_cost: string | null;
+    known_cost: string;
+    loss: string | null;
+  }>("/write-offs", {
     reason_id,
     items,
     comment: comment.trim() || null,

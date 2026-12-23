@@ -16,7 +16,13 @@ import "@fontsource/manrope/cyrillic-700.css";
 import "@fontsource/manrope/cyrillic-800.css";
 import "./styles/style.css";
 
-import { request, catalog, fridge, Product, Category } from "./api/api";
+import {
+  request,
+  pages as loadPages,
+  Batch,
+  Product,
+  Category,
+} from "./api/api";
 import { Batches, WriteOff } from "./components/Batches";
 import { Analytics } from "./pages/Analytics";
 import { Activity } from "./pages/Activity";
@@ -28,8 +34,15 @@ import "./styles/stock.css";
 import { Session, Account, Brand } from "./components/Session";
 import type { Profile } from "./api/api";
 function App({ profile, exit }: { profile: Profile; exit: () => void }) {
-  const [date, setDate] = useState("");
-  const [groups, update] = useState<Group[]>([]);
+  const [version, bump] = useState(0),
+    [detail, setDetail] = useState<Group>(),
+    [bulk, setBulk] = useState<Batch[]>([]),
+    [notice, say] = useState("");
+  const date = new Date().toLocaleDateString("ru", {
+    day: "numeric",
+    month: "long",
+    timeZone: "Europe/Moscow",
+  });
   const [featured, feature] = useState<number | null>(null);
   const [suggestion, recommend] = useState<Suggestion>();
   React.useEffect(() => {
@@ -44,7 +57,7 @@ function App({ profile, exit }: { profile: Profile; exit: () => void }) {
       const fallback = await query("q=" + encodeURIComponent(featuredName));
       return fallback.items[0] ?? (await query("")).items[0];
     }
-    if (!groups.length && !date) return;
+
     findRecipe()
       .then((recipe) => {
         if (active) recommend(recipe);
@@ -55,7 +68,7 @@ function App({ profile, exit }: { profile: Profile; exit: () => void }) {
     return () => {
       active = false;
     };
-  }, [groups, date]);
+  }, [version]);
   const [page, navigate] = useState(0),
     [id, target] = useState(0),
     [modal, open] = useState("");
@@ -63,54 +76,96 @@ function App({ profile, exit }: { profile: Profile; exit: () => void }) {
     [categories, setCategories] = useState<Category[]>([]);
   const [message, notify] = useState("Загрузка…"),
     [busy, lock] = useState(false);
-  async function refresh(saved = false) {
+  function refresh(saved = false, text = "") {
+    say(text || (saved ? "Изменения сохранены" : ""));
+    bump((v) => v + 1);
+  }
+  const [expired, expiredCount] = useState(0);
+  React.useEffect(() => {
+    let active = true;
     notify("Загрузка…");
+    Promise.all([
+      request<Category[]>("/categories"),
+      request<{ total: number }>(
+        "/fridge/products?expiry_status=expired&limit=1",
+      ),
+    ])
+      .then(([c, r]) => {
+        if (active) {
+          setCategories(c);
+          expiredCount(r.total);
+          notify("");
+        }
+      })
+      .catch((e) => {
+        if (active) notify(e.message);
+      });
+    return () => {
+      active = false;
+    };
+  }, [version]);
+  async function show(productId?: number) {
+    lock(true);
+    say("");
     try {
-      const [list, stock] = await Promise.all([catalog(), fridge()]);
-      setProducts(list.products);
-      setCategories(list.categories);
-      const today = stock.date!;
-      setDate(
-        new Date(today).toLocaleDateString("ru", {
-          day: "numeric",
-          month: "long",
-          timeZone: "UTC",
-        }),
+      const result = await loadPages<Batch>(
+        "/fridge?" +
+          (productId ? "product_id=" + productId : "expiry_status=expired"),
       );
-      update(groupStock(stock.items, today, list.products, list.categories));
-      notify("");
+      if (!result.items.length) {
+        refresh(false, "Остатки изменились");
+        return;
+      }
+      if (productId) {
+        const item = result.items[0];
+        const known = products.find((p) => p.id === productId);
+        const match =
+          known ??
+          (
+            await request<{ items: Product[] }>(
+              "/products?limit=20&q=" + encodeURIComponent(item.product_name),
+            )
+          ).items.find((p) => p.id === productId);
+        const g = groupStock(
+          result.items,
+          result.date!,
+          match ? [match] : [],
+          categories,
+        )[0];
+        if (!known)
+          setProducts((old) => [
+            ...old,
+            match ?? { id: g.id, name: g.name, unit: g.unit, category_id: 0 },
+          ]);
+        setDetail(g);
+        open("Партии");
+      } else {
+        setBulk(result.items);
+        open("Списать просроченное");
+      }
     } catch (e) {
-      notify(
-        (saved
-          ? "Изменения сохранены. Не удалось обновить холодильник. "
-          : "") + (e as Error).message,
-      );
+      say((e as Error).message);
+    } finally {
+      lock(false);
     }
   }
-  React.useEffect(() => {
-    refresh();
-  }, []);
-  const expired = groups.filter((g) => g.bad);
-  const detail =
-    modal === "Партии" ? groups.find((g) => g.id === id) : undefined;
-  const close = () => open("");
+  const close = () => {
+    open("");
+    setDetail(undefined);
+  };
   const actions = {
     busy,
     lock,
-    done: (saved: boolean) => {
+    done: (saved: boolean, text?: string) => {
       close();
-      refresh(saved);
+      refresh(saved, text);
     },
   };
   function add(productId = 0) {
+    setDetail(undefined);
     target(productId);
     open("Добавить продукты");
   }
-  const warning = expired.map((g) => (
-    <div key={g.name}>
-      {g.name} · {g.bad} {g.unit}
-    </div>
-  ));
   return (
     <>
       <header>
@@ -137,7 +192,7 @@ function App({ profile, exit }: { profile: Profile; exit: () => void }) {
       {page === 2 ? (
         <Analytics userId={profile.id} />
       ) : page === 3 ? (
-        <Activity refresh={() => refresh()} />
+        <Activity userId={profile.id} refresh={() => refresh()} />
       ) : page === 1 ? (
         <Recipes
           key={String(featured)}
@@ -152,7 +207,7 @@ function App({ profile, exit }: { profile: Profile; exit: () => void }) {
               <h1>Холодильник</h1>Общие запасы · {date}
             </div>
             <button
-              disabled={!!message}
+              disabled={!!message || busy}
               className="primary"
               onClick={() => add()}
             >
@@ -160,22 +215,25 @@ function App({ profile, exit }: { profile: Profile; exit: () => void }) {
               Добавить продукты
             </button>
           </section>
+          {notice && (
+            <div className="costNote reportRows" role="status">
+              {notice}
+            </div>
+          )}
           {message ? (
-            <article className="empty" role="status">
+            <article>
               {message}
               {message !== "Загрузка…" && (
-                <button onClick={() => refresh()}>Повторить загрузку</button>
+                <button onClick={() => refresh()}>Обновить</button>
               )}
             </article>
           ) : (
-            <Stock
-              groups={groups}
-              show={(id) => {
-                target(id);
-                open("Партии");
-              }}
-              add={() => add()}
-            />
+            <fieldset
+              disabled={busy}
+              style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
+            >
+              <Stock version={version} categories={categories} show={show} />
+            </fieldset>
           )}
           <aside>
             {suggestion && (
@@ -207,15 +265,15 @@ function App({ profile, exit }: { profile: Profile; exit: () => void }) {
                 </button>
               </div>
             )}
-            {!message && !!expired.length && (
+            {!message && expired > 0 && (
               <div className="alert">
                 <strong>
                   <CircleAlert />
                   Срок годности истёк
                 </strong>
-                {warning}
+                Продуктов с просрочкой · {expired}
                 {
-                  <button onClick={() => open("Списать просроченное")}>
+                  <button disabled={busy} onClick={() => show()}>
                     Списать просроченное <ArrowRight />
                   </button>
                 }
@@ -244,14 +302,7 @@ function App({ profile, exit }: { profile: Profile; exit: () => void }) {
           {detail ? (
             <Batches group={detail} add={() => add(detail.id)} {...actions} />
           ) : modal === "Списать просроченное" ? (
-            <WriteOff
-              bulk
-              rows={expired.flatMap((g) =>
-                g.parts.filter((b) => b.expiry_status === "expired"),
-              )}
-              back={close}
-              {...actions}
-            />
+            <WriteOff bulk rows={bulk} back={close} {...actions} />
           ) : modal === "Добавить продукты" ? (
             <Purchase
               initialId={id}
@@ -259,7 +310,9 @@ function App({ profile, exit }: { profile: Profile; exit: () => void }) {
               lock={lock}
               products={products}
               categories={categories}
-              created={(p) => setProducts([...products, p])}
+              created={(p) =>
+                setProducts([...products.filter((x) => x.id !== p.id), p])
+              }
               saved={() => {
                 close();
 

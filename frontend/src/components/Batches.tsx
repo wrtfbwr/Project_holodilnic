@@ -1,3 +1,4 @@
+import { costs } from "./Lists";
 import { useEffect, useState } from "react";
 import { ChevronRight, Plus, Trash2 } from "lucide-react";
 import {
@@ -17,7 +18,7 @@ import "../styles/batches.css";
 type Actions = {
   busy: boolean;
   lock: (value: boolean) => void;
-  done: (saved: boolean) => void;
+  done: (saved: boolean, text?: string) => void;
 };
 function date(value: string | null) {
   return value ? value.split("-").reverse().join(".") : "Срок неизвестен";
@@ -37,8 +38,8 @@ function useAction({ lock, done }: Actions) {
     lock(true);
     set("");
     try {
-      await fn();
-      done(true);
+      const result = await fn();
+      done(true, typeof result === "string" ? result : undefined);
     } catch (e) {
       const err = e as ApiError;
       set([err.message, ...Object.values(err.fields || {})].join(" "));
@@ -122,7 +123,7 @@ export function Batches({
   );
 }
 
-function Editor({
+export function Editor({
   id,
   back,
   ...actions
@@ -334,7 +335,14 @@ export function WriteOff({
         confirm_unknown: !b.expires_on && unknown,
       });
     }
-    save(() => writeOff(reason, items, comment));
+    save(
+      async () =>
+        "Списание сохранено. " +
+        costs(
+          await writeOff(reason, items, comment),
+          current.is_loss ? "loss" : "use",
+        ),
+    );
   }
   return (
     <div className="batchForm">

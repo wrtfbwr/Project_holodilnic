@@ -1,7 +1,8 @@
 {
   "scripts": {
     "build": "tsc && vite build",
-    "dev": "vite"
+    "dev": "vite",
+    "start": "node --env-file-if-exists=.env serve.mjs"
   },
   "dependencies": {
     "@fontsource/manrope": "^5",

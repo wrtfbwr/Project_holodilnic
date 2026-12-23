@@ -1,3 +1,4 @@
+import { money, costs, Costs, ProductSearch } from "../components/Lists";
 import React, { useEffect, useState } from "react";
 import { Plus, Search, ChevronRight, X, Minus, Trash2 } from "lucide-react";
 import { request, ApiError, Product } from "../api/api";
@@ -46,6 +47,10 @@ export type Suggestion = Pick<
   "id" | "name" | "category" | "cooking_time_minutes"
 > & { status: keyof typeof states };
 type Plan = {
+  estimated_total_cost: string | null;
+  estimated_per_portion: string | null;
+  known_cost: string;
+  unknown_lines: number;
   servings: number;
   status: keyof typeof states;
   needs_confirmation: boolean;
@@ -375,8 +380,8 @@ function RecipeDialog({
     lock(true);
     fail("");
     try {
-      await request(path, body, method);
-      close(msg);
+      const result = await request<Costs>(path, body, method);
+      close(path === "/cookings" ? msg + " " + costs(result, "cook") : msg);
     } catch (e) {
       fail(errorText(e));
       if (path === "/cookings") preview(undefined);
@@ -487,6 +492,22 @@ function RecipeDialog({
             {ready ? (
               <>
                 <h3>Ингредиенты</h3>
+                <div className="costNote">
+                  {plan.estimated_total_cost == null ? (
+                    <>
+                      <b>Недостаточно данных для расчёта</b>
+                      {plan.status === "missing" && "Не хватает продуктов. "}
+                      {plan.unknown_lines > 0 &&
+                        "У части партий неизвестна цена. "}
+                      Известная часть · {money(plan.known_cost)}
+                    </>
+                  ) : (
+                    <>
+                      Стоимость · {money(plan.estimated_total_cost)} · За порцию{" "}
+                      {money(plan.estimated_per_portion)}
+                    </>
+                  )}
+                </div>
                 {plan.ingredients.map((i) => (
                   <div key={i.product_id} className="ingredient">
                     <section>
@@ -595,6 +616,15 @@ function RecipeForm({
   save: (data: unknown) => void;
   cancel: () => void;
 }) {
+  const [catalog, remember] = useState<Product[]>([
+    ...products,
+    ...(r?.ingredients || []).map((i) => ({
+      id: i.product_id,
+      name: i.product_name,
+      unit: i.unit,
+      category_id: 0,
+    })),
+  ]);
   const [lines, set] = useState(
     r?.ingredients.map((i) => ({
       product_id: i.product_id,
@@ -619,7 +649,7 @@ function RecipeForm({
           !l.product_id ||
           !/^\d{1,11}(\.\d{1,3})?$/.test(l.qty) ||
           Number(l.qty) <= 0 ||
-          (products.find((p) => p.id === l.product_id)?.unit === "шт" &&
+          (catalog.find((p) => p.id === l.product_id)?.unit === "шт" &&
             !Number.isInteger(Number(l.qty))),
       )
     )
@@ -675,25 +705,17 @@ function RecipeForm({
       <h3>Ингредиенты</h3>
       {lines.map((l, i) => (
         <div className="recipeLine" key={i}>
-          <select
-            aria-label="Продукт"
-            required
-            value={l.product_id || ""}
-            onChange={(e) =>
+          <ProductSearch
+            value={catalog.find((p) => p.id === l.product_id)}
+            choose={(p) => {
+              if (p) remember([...catalog, p]);
               set(
                 lines.map((v, j) =>
-                  i === j ? { product_id: +e.target.value, qty: "" } : v,
+                  i === j ? { product_id: p?.id || 0, qty: "" } : v,
                 ),
-              )
-            }
-          >
-            <option value="">Продукт</option>
-            {products.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
+              );
+            }}
+          />
           <input
             aria-label="Количество"
             required
@@ -708,7 +730,7 @@ function RecipeForm({
               )
             }
           />
-          {products.find((p) => p.id === l.product_id)?.unit || "—"}
+          {catalog.find((p) => p.id === l.product_id)?.unit || "—"}
           <button
             type="button"
             aria-label="Удалить ингредиент"
