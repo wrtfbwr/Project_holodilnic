@@ -128,6 +128,12 @@ class LossLine(BaseModel):
     unit: Unit
     lost_qty: Decimal
     known_loss: Decimal
+    product_known_loss: Decimal = Field(
+        description="Известная стоимость потерь продукта за весь отфильтрованный период"
+    )
+    product_unknown_lines: int = Field(
+        description="Число строк без цены для продукта за весь отфильтрованный период"
+    )
     unknown_lines: int = Field(description="Количество строк списания без известной стоимости")
 
 
@@ -350,8 +356,11 @@ def losses(filters: Annotated[ProductReportFilters, Query()], pool: Pool) -> Los
             ) AS summary
             LEFT JOIN (
                 SELECT day, user_id, product_id, lost_qty, unknown_lines,
-                       round(raw_known_loss, 2) AS known_loss
+                       round(raw_known_loss, 2) AS known_loss,
+                       round(sum(raw_known_loss) OVER product_period, 2) AS product_known_loss,
+                       sum(unknown_lines) OVER product_period AS product_unknown_lines
                 FROM matching
+                WINDOW product_period AS (PARTITION BY product_id)
                 ORDER BY day DESC, user_id, product_id
                 LIMIT %(limit)s OFFSET %(offset)s
             ) AS page ON true

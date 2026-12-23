@@ -8,10 +8,10 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
 
-from app.auth import CurrentUser, require_same_origin
+from app.auth import CurrentUser, current_user, require_same_origin
 from app.db import Pool, actor_transaction
 from app.errors import ApiError, ErrorBody, ValidationErrorBody
-from app.pagination import Page
+from app.pagination import Page, Pagination
 from app.recipes import MAX_SERVINGS
 from app.stock import BatchUsageItem, HistoryFilters
 
@@ -35,6 +35,15 @@ class CookingCreated(BaseModel):
 class CookingFilters(HistoryFilters):
     recipe_id: int | None = Field(default=None, gt=0, le=2_147_483_647)
     cancelled: bool | None = None
+
+
+class CookedRecipeFilters(Pagination):
+    q: str = Field(default="", max_length=128, pattern=r"^[^\x00]*$")
+
+
+class CookedRecipe(BaseModel):
+    id: int
+    name: str
 
 
 class CookingEvent(BaseModel):
@@ -139,6 +148,47 @@ def list_cookings(
         ).fetchall()
     return Page[CookingEvent](
         items=[CookingEvent.model_validate(row) for row in rows if row["cooking_id"] is not None],
+        limit=filters.limit,
+        offset=filters.offset,
+        total=rows[0]["total"],
+    )
+
+
+@router.get(
+    "/recipes",
+    dependencies=[Depends(current_user)],
+    responses={422: {"model": ValidationErrorBody}},
+)
+def list_cooked_recipes(
+    filters: Annotated[CookedRecipeFilters, Query()], pool: Pool
+) -> Page[CookedRecipe]:
+    with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cursor:
+        rows = cursor.execute(
+            """
+            WITH matching AS (
+                SELECT recipe.id, recipe.name
+                FROM public.recipes AS recipe
+                WHERE EXISTS (
+                    SELECT 1 FROM public.cookings AS cooking
+                    WHERE cooking.recipe_id = recipe.id
+                      AND (
+                          strpos(food.product_key(recipe.name), food.product_key(%(q)s)) > 0
+                          OR strpos(food.product_key(cooking.recipe_name), food.product_key(%(q)s)) > 0
+                      )
+                )
+            )
+            SELECT page.*, summary.total
+            FROM (SELECT count(*) AS total FROM matching) AS summary
+            LEFT JOIN (
+                SELECT id, name FROM matching ORDER BY name, id
+                LIMIT %(limit)s OFFSET %(offset)s
+            ) AS page ON true
+            ORDER BY page.name, page.id
+            """,
+            filters.model_dump(),
+        ).fetchall()
+    return Page[CookedRecipe](
+        items=[CookedRecipe.model_validate(row) for row in rows if row["id"] is not None],
         limit=filters.limit,
         offset=filters.offset,
         total=rows[0]["total"],

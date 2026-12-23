@@ -4,7 +4,7 @@ from decimal import Decimal
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Path, Query
-from psycopg import Connection, Error
+from psycopg import Connection, Error, sql
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, BeforeValidator, Field
@@ -70,6 +70,7 @@ class BatchUpdate(BatchFields):
 
 EntryKind = Literal["purchase", "initial", "gift"]
 ExpiryStatus = Literal["valid", "expired", "unknown"]
+SortOrder = Literal["asc", "desc"]
 
 
 class EntryBatch(BaseModel):
@@ -129,6 +130,7 @@ class HistoryFilters(Pagination):
 
 class EntryFilters(HistoryFilters):
     kind: EntryKind | None = None
+    order: SortOrder = "desc"
     product_id: int | None = Field(
         default=None, gt=0, le=2_147_483_647, description="Поступления, содержащие данный продукт"
     )
@@ -171,6 +173,11 @@ class FridgeFilters(Pagination):
     product_id: int | None = Field(default=None, gt=0, le=2_147_483_647)
     expiry_status: ExpiryStatus | None = None
     expires_by: OptionalDate = Field(default=None, description="Срок годности до указанной даты включительно")
+
+
+class FridgeProductFilters(FridgeFilters):
+    sort: Literal["name", "expiry"] = "name"
+    order: SortOrder = "asc"
 
 
 BatchId = Annotated[int, Path(gt=0, le=2_147_483_647)]
@@ -300,9 +307,10 @@ def list_entries(
     filters: Annotated[EntryFilters, Query()], pool: Pool, user: CurrentUser
 ) -> Page[EntryEvent]:
     params = filters.query_parameters() | {"current_user_id": user.id}
+    direction = sql.SQL(filters.order.upper())
     with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cursor:
         rows = cursor.execute(
-            """
+            sql.SQL("""
             WITH matching AS (
                 SELECT id AS entry_id, user_id, entry_type AS kind, received_at
                 FROM public.stock_entries AS entry
@@ -324,7 +332,7 @@ def list_entries(
             LEFT JOIN (
                 SELECT entry_id, user_id, kind, received_at
                 FROM matching
-                ORDER BY received_at DESC, entry_id DESC
+                ORDER BY received_at {direction}, entry_id {direction}
                 LIMIT %(limit)s OFFSET %(offset)s
             ) AS page ON true
             LEFT JOIN public.household_members AS member ON member.id = page.user_id
@@ -343,8 +351,8 @@ def list_entries(
                 JOIN public.products AS product ON product.id = batch.product_id
                 WHERE batch.entry_id = page.entry_id AND batch.removed_at IS NULL
             ) AS positions ON true
-            ORDER BY page.received_at DESC, page.entry_id DESC
-            """,
+            ORDER BY page.received_at {direction}, page.entry_id {direction}
+            """).format(direction=direction),
             params,
         ).fetchall()
     return Page[EntryEvent](
@@ -416,12 +424,15 @@ def list_fridge(filters: Annotated[FridgeFilters, Query()], pool: Pool) -> Fridg
     responses={422: {"model": ValidationErrorBody}},
 )
 def list_fridge_products(
-    filters: Annotated[FridgeFilters, Query()], pool: Pool
+    filters: Annotated[FridgeProductFilters, Query()], pool: Pool
 ) -> FridgeProductPage:
+    column = "next_expiry" if filters.sort == "expiry" else "product_name"
+    direction = sql.SQL(filters.order.upper())
     with pool.connection() as conn, conn.cursor(row_factory=dict_row) as cursor:
         rows = cursor.execute(
-            FRIDGE_MATCHING_SQL + """, grouped AS (
+            sql.SQL(FRIDGE_MATCHING_SQL + """, grouped AS (
                 SELECT product_id, product_name, unit, count(*) AS batch_count,
+                       min(expires_on) AS next_expiry,
                        trim_scale(sum(remaining_qty)) AS remaining_qty,
                        trim_scale(coalesce(sum(remaining_qty) FILTER (WHERE expiry_status = 'valid'), 0))
                            AS valid_qty,
@@ -437,11 +448,11 @@ def list_fridge_products(
             FROM (SELECT count(*) AS total FROM grouped) AS summary
             LEFT JOIN (
                 SELECT * FROM grouped
-                ORDER BY product_name, product_id
+                ORDER BY {column} {direction} NULLS LAST, product_id
                 LIMIT %(limit)s OFFSET %(offset)s
             ) AS page ON true
-            ORDER BY page.product_name, page.product_id
-            """,
+            ORDER BY page.{column} {direction} NULLS LAST, page.product_id
+            """).format(column=sql.Identifier(column), direction=direction),
             filters.model_dump(),
         ).fetchall()
     return FridgeProductPage(
