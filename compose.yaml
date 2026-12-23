@@ -28,7 +28,7 @@ services:
       PGDATABASE: foodstock
       PGUSER: foodstock_app
       PGPASSWORD: ${FOODSTOCK_APP_PASSWORD:?Set FOODSTOCK_APP_PASSWORD}
-      APP_ORIGIN: ${APP_ORIGIN:-http://127.0.0.1:8000}
+      APP_ORIGIN: ${APP_ORIGIN:-http://127.0.0.1:${FOODSTOCK_FRONTEND_PORT:-5180}}
     ports:
       - "127.0.0.1:${FOODSTOCK_API_PORT:-8000}:8000"
     depends_on:
@@ -44,17 +44,37 @@ services:
       timeout: 3s
       retries: 15
 
+  frontend:
+    build: ./frontend
+    environment:
+      HOST: 0.0.0.0
+      API_TARGET: http://api:8000
+    ports:
+      - "127.0.0.1:${FOODSTOCK_FRONTEND_PORT:-5180}:5180"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:5180/', { signal: AbortSignal.timeout(2000) }).then(r => { if (!r.ok) process.exitCode = 1 })"
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
   api-tests:
     image: python:3.12-slim
     profiles: ["test"]
     user: "10001:10001"
     environment:
-      FOODSTOCK_TEST_URL: http://api:8000
-      APP_ORIGIN: ${APP_ORIGIN:-http://127.0.0.1:8000}
+      FOODSTOCK_TEST_URL: http://frontend:5180
+      APP_ORIGIN: ${APP_ORIGIN:-http://127.0.0.1:${FOODSTOCK_FRONTEND_PORT:-5180}}
     volumes:
       - ./tests:/tests:ro
     depends_on:
-      api:
+      frontend:
         condition: service_healthy
     command: ["python", "-B", "-m", "unittest", "discover", "-s", "/tests", "-v"]
 

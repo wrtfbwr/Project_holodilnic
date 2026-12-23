@@ -8,8 +8,8 @@ export default defineConfig(({ mode }) => {
       port: 5180,
       strictPort: true,
       proxy: {
-        "^/(auth|fridge|products|categories|entries|batches|recipes|cookings|reports|write-offs|write-off-reasons|health)(/|[?]|$)":
-          { target, changeOrigin: true },
+        "^/(auth|fridge|products|categories|entries|batches|recipes|cookings|reports|write-offs|write-off-reasons|health|docs|redoc|openapi\\.json)(/|[?]|$)":
+          target,
       },
     },
   };

@@ -1,10 +1,10 @@
-# FoodStock API
+# FoodStock
 
-FastAPI на Python 3.12 и PostgreSQL 16. Для локального запуска нужен пакет БД ревизии 012 с `install.sql` и папкой `db/`. По умолчанию Compose использует пакет БД в корне репозитория. Путь можно задать переменной `FOODSTOCK_DB_DIR`.
+Общий холодильник для учёта запасов. Можно записать покупку, проверить сроки годности, подобрать рецепт на нужное число порций и посмотреть расходы, потребление и потери. FastAPI работает с PostgreSQL 16, интерфейс написан на React и TypeScript.
 
 ## Запуск
 
-В локальном `.env.compose` задайте два разных пароля для базы и роли приложения.
+Понадобится Docker Compose. В корне репозитория создайте локальный `.env.compose` с двумя разными паролями.
 
 ```dotenv
 POSTGRES_PASSWORD=<пароль владельца базы>
@@ -15,15 +15,17 @@ FOODSTOCK_APP_PASSWORD=<пароль роли foodstock_app>
 docker compose --env-file .env.compose up --build --wait
 ```
 
-При первом запуске на пустом томе PostgreSQL применяет пакет 012 и миграции из `migrations/`. [Swagger](http://127.0.0.1:8000/docs) доступен локально. Если порт занят, задайте `FOODSTOCK_API_PORT` и соответствующий `APP_ORIGIN`, например `http://127.0.0.1:18000`.
+На пустом томе PostgreSQL применяет схему и миграции. Откройте [FoodStock](http://127.0.0.1:5180) и [Swagger](http://127.0.0.1:5180/docs). Для другого порта задайте `FOODSTOCK_FRONTEND_PORT` в `.env.compose` и используйте этот порт в браузере.
 
-Если база уже установлена с миграцией сессий, примените новую миграцию перед обновлением API.
+### Обновление существующей БД
+
+Если база уже запущена с миграцией `002`, примените `003` перед обновлением API. Для базы с миграцией `001` сначала примените `002_monthly_spending.sql` той же командой, подставив её имя.
 
 ```sh
-docker compose --env-file .env.compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d foodstock -f /foodstock/migrations/002_monthly_spending.sql
+docker compose --env-file .env.compose up -d --wait db
+docker compose --env-file .env.compose exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d foodstock -f /foodstock/migrations/003_write_off_product_snapshot.sql
+docker compose --env-file .env.compose up --build --wait
 ```
-
-Месячный отчёт использует `monthly_spending`, которое обновляется при запуске API и затем примерно раз в минуту. Дневной отчёт показывает текущие расходы.
 
 Остановка с сохранением данных.
 
@@ -31,12 +33,22 @@ docker compose --env-file .env.compose exec -T db psql -v ON_ERROR_STOP=1 -U pos
 docker compose --env-file .env.compose down
 ```
 
-## Сквозные тесты
+## Демонстрация
 
-Тесты создают пользователей и партии через API. Запускайте их в отдельном Compose-проекте с новым томом.
+1. Зарегистрируйтесь, войдите и добавьте покупку двух продуктов с ценой и сроком годности. Покупка появится в истории, а партии в холодильнике.
+2. Создайте рецепт с этими продуктами и пересчитайте ингредиенты на две порции. Подтвердите готовку и сравните остатки и фактическую стоимость с предпросмотром.
+3. Спишите часть партии и проверьте историю. Отмените списание, чтобы убедиться, что остаток восстановился.
+4. Откройте расходы, потребление, потери и рейтинг продуктов. Дневные расходы отражают изменения сразу, месячный отчёт обновляется примерно раз в минуту.
+
+[ER-диаграмма](ER.pdf), [модель и проверка БД](docs/database.md), [запуск фронтенда для разработки](frontend/docs/запуск.md).
+
+## Тесты
+
+Запускайте их на отдельной чистой базе. Если обычный проект запущен, сначала остановите его или задайте тестовому проекту другие порты через `FOODSTOCK_FRONTEND_PORT` и `FOODSTOCK_API_PORT`.
 
 ```sh
 docker compose --env-file .env.compose -p foodstock-check up --build --wait
+docker compose --env-file .env.compose -p foodstock-check exec -T db psql -v ON_ERROR_STOP=1 -U postgres -d foodstock -f /foodstock/database/tests/run.psql
 docker compose --env-file .env.compose -p foodstock-check run --rm api-tests
 docker compose --env-file .env.compose -p foodstock-check down -v
 ```
