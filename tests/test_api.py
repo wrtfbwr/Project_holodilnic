@@ -5,6 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from decimal import Decimal
 from http.cookiejar import CookieJar
+from time import monotonic, sleep
 from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
@@ -97,7 +98,7 @@ class FoodStockApiTests(unittest.TestCase):
             "items": [{
                 "batch_id": batch_id, "qty": qty, "expected_remaining": batch["remaining_qty"],
             }],
-        })["write_off_id"]
+        })
 
     def test_authentication_and_origin(self):
         self.assertEqual(self.call("GET", "/health"), {"status": "ok"})
@@ -111,6 +112,24 @@ class FoodStockApiTests(unittest.TestCase):
         self.assertEqual(self.call("GET", "/auth/me"), profile)
         self.assertIsNone(self.call("POST", "/auth/logout", 204))
         self.call("GET", "/auth/me", 401)
+
+    def test_registration_validation_and_login_limit(self):
+        account = {
+            "login": f"test_{uuid4().hex}",
+            "password": uuid4().hex,
+            "display_name": "API test",
+        }
+        for field in ("login", "display_name"):
+            for value in ("\t", " \r\n ", "\u00a0", "\x00"):
+                result = self.call("POST", "/auth/register", 422, account | {field: value})
+                self.assertIn(field, result["fields"])
+
+        credentials, _ = self.register()
+        for _ in range(5):
+            self.call("POST", "/auth/login", 401, credentials | {"password": uuid4().hex})
+        result = self.call("POST", "/auth/login", 429, credentials)
+        self.assertEqual(result["code"], "too_many_login_attempts")
+        self.signed_in()
 
     def test_batch_correction_and_deletion(self):
         self.signed_in()
@@ -129,7 +148,7 @@ class FoodStockApiTests(unittest.TestCase):
         self.assertTrue(original["can_delete"])
         reasons = self.call("GET", "/write-off-reasons")
         eating = next(reason["id"] for reason in reasons if not reason["is_loss"])
-        operation = self.write_off(original["batch_id"], eating, "20")
+        operation = self.write_off(original["batch_id"], eating, "20")["write_off_id"]
 
         correction = {
             "product_id": product["id"], "initial_qty": "120",
@@ -154,14 +173,77 @@ class FoodStockApiTests(unittest.TestCase):
         self.call("DELETE", first, 204)
         self.assertEqual(self.batches(product["id"]), [])
 
+    def test_entry_history_and_fridge_filters(self):
+        user = self.signed_in()
+        product = self.new_product()
+        other_product = self.new_product()
+        today = self.moscow_date()
+        expiry = str(today + timedelta(days=2))
+        entry = self.call("POST", "/entries", 201, {
+            "kind": "purchase",
+            "items": [
+                {"product_id": product["id"], "qty": "100", "total_cost": "20.25", "expires_on": expiry},
+                {"product_id": product["id"], "qty": "50", "total_cost": "5.00", "expires_on": None},
+                {"product_id": other_product["id"], "qty": "10", "total_cost": "2.00", "expires_on": expiry},
+            ],
+        })
+        self.purchase(other_product, {"qty": "5", "total_cost": "1.00", "expires_on": expiry})
+        query = urlencode({
+            "user_id": user["id"], "kind": "purchase", "product_id": product["id"],
+            "date_from": today, "date_to": today + timedelta(days=1),
+        })
+        history = "/entries?" + query
+        page = self.call("GET", history)
+        self.assertEqual(page["total"], 1)
+        receipt = page["items"][0]
+        self.assertEqual(receipt["entry_id"], entry["entry_id"])
+        self.assertEqual(receipt["total_cost"], "27.25")
+        self.assertEqual(len(receipt["items"]), 3)
+        self.assertTrue(all(batch["can_edit"] and batch["can_delete"] for batch in receipt["items"]))
+        self.assertEqual(self.call("GET", history + "&offset=1")["items"], [])
+        self.assertEqual(self.call("GET", history + "&offset=1")["total"], 1)
+        self.assertEqual(self.call("GET", f"/entries?user_id={user['id']}&kind=initial")["total"], 0)
+        other = Client()
+        self.signed_in(client=other)
+        other_receipt = self.call("GET", history, client=other)["items"][0]
+        self.assertFalse(any(batch["can_edit"] for batch in other_receipt["items"]))
+
+        filters = urlencode({
+            "product_id": product["id"], "q": product["name"].upper(),
+            "category_id": product["category_id"],
+        })
+        fridge = "/fridge?" + filters
+        products = "/fridge/products?" + filters
+        self.assertEqual(self.call("GET", fridge)["total"], 2)
+        unknown = self.call("GET", fridge + "&expiry_status=unknown")["items"]
+        self.assertEqual([batch["remaining_qty"] for batch in unknown], ["50"])
+        self.assertEqual(self.call("GET", fridge + "&expires_by=" + expiry)["total"], 1)
+        summary = self.call("GET", products)["items"][0]
+        self.assertEqual(
+            (summary["remaining_qty"], summary["valid_qty"], summary["expired_qty"],
+             summary["unknown_qty"], summary["batch_count"]),
+            ("150", "100", "0", "50", 2),
+        )
+        unknown_stock = self.call("GET", products + "&expiry_status=unknown")["items"][0]
+        self.assertEqual(unknown_stock["remaining_qty"], "50")
+        self.assertEqual(self.call("GET", products + "&offset=1")["total"], 1)
+
+        self.call("DELETE", f"/batches/{unknown[0]['batch_id']}", 204)
+        self.assertEqual(self.call("GET", products)["items"][0]["remaining_qty"], "100")
+        corrected = self.call("GET", history)["items"][0]
+        self.assertEqual((len(corrected["items"]), corrected["total_cost"]), (2, "22.25"))
+        self.call("GET", fridge + "&expiry_status=invalid", 422)
+        self.call("GET", f"/entries?date_from={today}&date_to={today}", 422)
+        self.call("GET", "/fridge?expires_by=123", 422)
+
     def test_recipe_cooking_conflict_and_archive(self):
         self.signed_in()
         product = self.new_product()
         recipe = self.new_recipe(product, "10.125")
         path = f"/recipes/{recipe['id']}"
-        self.assertEqual(
-            self.call("GET", path + "/preview")["ingredients"][0]["missing_qty"], "10.125"
-        )
+        missing = self.call("GET", path + "/preview")
+        self.assertEqual(missing["ingredients"][0]["missing_qty"], "10.125")
+        self.assertIsNone(missing["estimated_total_cost"])
         line = {"product_id": product["id"], "qty": "1"}
         self.call("PATCH", path, 422, {"name": "Invalid update", "ingredients": [line, line]})
         self.assertEqual(self.call("GET", path), recipe)
@@ -174,6 +256,8 @@ class FoodStockApiTests(unittest.TestCase):
         suggestion_query = urlencode({"q": recipe["name"]})
         suggestions = self.call("GET", "/recipes/suggestions?" + suggestion_query)["items"]
         self.assertEqual(preview["status"], "needs_confirmation")
+        self.assertEqual(preview["estimated_total_cost"], "1.01")
+        self.assertEqual(preview["estimated_per_portion"], "1.01")
         self.assertEqual(suggestions[0]["status"], preview["status"])
         batches = preview["ingredients"][0]["batches"]
         cooking = {"recipe_id": recipe["id"], "servings": 1, "items": batches}
@@ -189,7 +273,13 @@ class FoodStockApiTests(unittest.TestCase):
             replies = list(workers.map(lambda cl: cl.request("POST", "/cookings", cooking), clients))
         self.assertCountEqual([status for status, _ in replies], [201, 409])
         winner = next(i for i, (status, _) in enumerate(replies) if status == 201)
-        event_id = replies[winner][1]["cooking_id"]
+        event = replies[winner][1]
+        event_id = event["cooking_id"]
+        self.assertEqual(
+            (event["total_cost"], event["per_portion"], event["unknown_lines"]), ("1.01", "1.01", 0)
+        )
+        active = self.call("GET", f"/cookings?recipe_id={recipe['id']}&cancelled=false")["items"][0]
+        self.assertEqual(active["known_cost"], "1.01")
         self.assertEqual(self.batches(product["id"])[0]["remaining_qty"], "9.875")
 
         self.call("DELETE", path, 204)
@@ -201,9 +291,11 @@ class FoodStockApiTests(unittest.TestCase):
         self.call("POST", cancel, 204, client=clients[winner])
         self.call("POST", cancel, 409, client=clients[winner])
         self.assertEqual(self.batches(product["id"])[0]["remaining_qty"], "20")
-        history = self.call("GET", "/cookings?limit=1")["items"][0]
+        history = self.call("GET", f"/cookings?recipe_id={recipe['id']}&cancelled=true")["items"][0]
         self.assertEqual((history["cooking_id"], history["recipe_id"]), (event_id, recipe["id"]))
         self.assertTrue(history["cancelled_at"])
+        self.assertIsNone(history["total_cost"])
+        self.assertEqual(self.call("GET", f"/cookings?recipe_id={recipe['id']}&cancelled=false")["total"], 0)
 
     def test_spending_consumption_and_losses(self):
         user = self.signed_in()
@@ -215,13 +307,21 @@ class FoodStockApiTests(unittest.TestCase):
         })
         batch_id = self.batches(product["id"])[0]["batch_id"]
         recipe = self.new_recipe(product, "25")
-        plan = self.call("GET", f"/recipes/{recipe['id']}/preview")["ingredients"][0]["batches"]
-        self.call("POST", "/cookings", 201, {"recipe_id": recipe["id"], "servings": 1, "items": plan})
+        preview = self.call("GET", f"/recipes/{recipe['id']}/preview?servings=2")
+        plan = preview["ingredients"][0]["batches"]
+        self.assertEqual(
+            (preview["estimated_total_cost"], preview["estimated_per_portion"]), ("10.13", "5.07")
+        )
+        event = self.call("POST", "/cookings", 201, {"recipe_id": recipe["id"], "servings": 2, "items": plan})
+        self.assertEqual((event["total_cost"], event["per_portion"]), ("10.13", "5.07"))
         reasons = self.call("GET", "/write-off-reasons")
         eating = next(reason["id"] for reason in reasons if not reason["is_loss"])
         spoilage = next(reason["id"] for reason in reasons if reason["name"] == "Продукт испортился")
-        self.write_off(batch_id, eating, "5")
+        eaten = self.write_off(batch_id, eating, "5")
         lost = self.write_off(batch_id, spoilage, "10")
+        self.assertEqual(eaten["total_cost"], "1.01")
+        self.assertEqual(Decimal(eaten["loss"]), Decimal("0"))
+        self.assertEqual(lost["loss"], "2.03")
 
         date_to = today + timedelta(days=2)
         period = {"date_from": today, "date_to": date_to, "user_id": user["id"]}
@@ -231,16 +331,58 @@ class FoodStockApiTests(unittest.TestCase):
         losses = "/reports/losses?" + product_query
         self.assertEqual(self.call("GET", spending)["total_spent"], "20.25")
         used = self.call("GET", consumption)["items"]
-        self.assertEqual(sum(Decimal(row["used_qty"]) for row in used), Decimal("30"))
+        self.assertEqual(sum(Decimal(row["used_qty"]) for row in used), Decimal("55"))
+        ranking = "/reports/product-ranking?" + product_query
+        ranked = self.call("GET", ranking)["items"][0]
+        self.assertEqual((ranked["events"], ranked["used_qty"]), (2, "55"))
+        self.assertEqual(self.call("GET", ranking + "&min_events=3")["total"], 0)
+        write_off_history = "/write-offs?" + product_query + f"&reason_id={spoilage}"
+        active = self.call("GET", write_off_history + "&cancelled=false")["items"][0]
+        self.assertEqual(
+            (active["write_off_id"], active["total_cost"], active["loss"]),
+            (lost["write_off_id"], "2.03", "2.03"),
+        )
         report = self.call("GET", losses)
         self.assertEqual(report["items"][0]["lost_qty"], "10")
         self.assertEqual(report["total_known_loss"], "2.03")
         self.assertEqual(report["total_unknown_lines"], 0)
         self.assertEqual(self.call("GET", losses + "&offset=10")["total_known_loss"], "2.03")
-        self.call("POST", f"/write-offs/{lost}/cancel", 204)
+        self.call("POST", f"/write-offs/{lost['write_off_id']}/cancel", 204)
+        self.assertEqual(self.call("GET", write_off_history + "&cancelled=false")["total"], 0)
+        cancelled = self.call("GET", write_off_history + "&cancelled=true")["items"][0]
+        self.assertIsNone(cancelled["loss"])
         self.assertEqual(self.call("GET", losses)["items"], [])
         self.assertEqual(self.call("GET", losses)["total_known_loss"], "0.00")
         self.assertEqual(self.call("GET", consumption)["items"], used)
         self.assertEqual(self.call("GET", spending)["total_spent"], "20.25")
         invalid_period = urlencode({"date_from": date_to, "date_to": today})
         self.assertIn("date_to", self.call("GET", "/reports/losses?" + invalid_period, 422)["fields"])
+        self.call("POST", f"/cookings/{event['cooking_id']}/cancel", 204)
+        self.assertEqual(self.call("GET", ranking)["items"][0]["events"], 1)
+
+    def test_monthly_spending_refresh(self):
+        user = self.signed_in()
+        product = self.new_product()
+        today = self.moscow_date()
+        month = today.replace(day=1)
+        next_month = (month + timedelta(days=32)).replace(day=1)
+        query = urlencode({
+            "date_from": month, "date_to": next_month, "user_id": user["id"],
+            "category_id": product["category_id"],
+        })
+        path = "/reports/monthly-spending?" + query
+        self.assertEqual(self.call("GET", path)["total_spent"], "0.00")
+        self.purchase(product, {"qty": "100", "total_cost": "23.45", "expires_on": None})
+        self.assertEqual(self.call("GET", "/reports/spending?" + query)["total_spent"], "23.45")
+
+        deadline = monotonic() + 75
+        report = self.call("GET", path)
+        while report["total_spent"] != "23.45" and monotonic() < deadline:
+            sleep(1)
+            report = self.call("GET", path)
+        self.assertEqual(report["total_spent"], "23.45")
+        self.assertEqual(report["items"][0]["month"], str(month))
+        self.assertEqual(self.call("GET", path + "&offset=1")["total"], 1)
+        self.assertEqual(self.call("GET", path + "&offset=1")["total_spent"], "23.45")
+        invalid = urlencode({"date_from": month + timedelta(days=1), "date_to": next_month})
+        self.call("GET", "/reports/monthly-spending?" + invalid, 422)
