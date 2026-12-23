@@ -20,9 +20,12 @@ DECLARE
     result jsonb;
 BEGIN
     SELECT product_id INTO sample_product FROM product_batches
-    WHERE remaining_qty > 0 AND removed_at IS NULL LIMIT 1;
+    WHERE remaining_qty > 0 AND removed_at IS NULL ORDER BY id LIMIT 1;
     SELECT user_id, id INTO sample_user, sample_entry
     FROM stock_entries ORDER BY received_at DESC, id DESC LIMIT 1;
+    IF sample_product IS NULL OR sample_entry IS NULL THEN
+        RAISE EXCEPTION 'Перед замерами загрузите тестовые данные из sample_data.sql';
+    END IF;
 
     FOR benchmark IN SELECT * FROM (VALUES
         ('Партии продукта', format(
