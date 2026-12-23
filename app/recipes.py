@@ -70,6 +70,12 @@ class RecipePreview(Recipe):
     status: RecipeStatus
     needs_confirmation: bool
     ingredients: list[RecipeIngredient]
+    estimated_total_cost: Decimal | None = Field(
+        description="Стоимость всех порций, null при нехватке продуктов или неизвестной цене"
+    )
+    estimated_per_portion: Decimal | None
+    known_cost: Decimal = Field(description="Стоимость подобранных партий с известной ценой")
+    unknown_lines: int = Field(description="Количество подобранных партий без известной цены")
 
 
 class SuggestionFilters(RecipeFilters):
@@ -240,13 +246,16 @@ def preview_recipe(recipe_id: RecipeId, pool: Pool, servings: Servings = 1) -> R
                 SELECT selected.*, need.product_id, product.name AS product_name, product.unit,
                        trim_scale(need.needed) AS required_qty,
                        trim_scale(need.missing) AS missing_qty, need.needs_confirmation,
-                       need.items AS batches
+                       need.items AS batches,
+                       round(sum(need.known_cost) OVER (), 2) AS known_cost,
+                       round(round(sum(need.known_cost) OVER (), 2) / %s, 2) AS per_portion,
+                       (sum(need.unknown_lines) OVER ())::bigint AS unknown_lines
                 FROM selected
                 CROSS JOIN LATERAL food.preview_recipe(selected.id, %s) AS need
                 JOIN public.products AS product ON product.id = need.product_id
                 ORDER BY need.product_id
                 """,
-                (recipe_id, servings),
+                (recipe_id, servings, servings),
             ).fetchall()
     except Error as error:
         if error.sqlstate != "FS422":
@@ -270,6 +279,9 @@ def preview_recipe(recipe_id: RecipeId, pool: Pool, servings: Servings = 1) -> R
     else:
         status = "available"
     recipe = Recipe.model_validate(rows[0])
+    known_cost = rows[0]["known_cost"]
+    unknown_lines = rows[0]["unknown_lines"]
+    complete_cost = status != "missing" and unknown_lines == 0
     return RecipePreview(
         **recipe.model_dump(),
         instructions=rows[0]["instructions"],
@@ -277,4 +289,8 @@ def preview_recipe(recipe_id: RecipeId, pool: Pool, servings: Servings = 1) -> R
         status=status,
         needs_confirmation=needs_confirmation,
         ingredients=ingredients,
+        estimated_total_cost=known_cost if complete_cost else None,
+        estimated_per_portion=rows[0]["per_portion"] if complete_cost else None,
+        known_cost=known_cost,
+        unknown_lines=unknown_lines,
     )
